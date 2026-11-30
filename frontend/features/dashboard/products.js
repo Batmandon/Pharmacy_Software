@@ -12,6 +12,12 @@ import {
 } from "../../shared/utils.js";
 import { request, DASHBOARD_PATHS, DASHBOARD_CONFIG, setAlertsStale } from "./api.js";
 import { loadDashboardStats } from "./profile.js";
+import {
+  startCameraScan,
+  stopCameraScan,
+  scanImageFile,
+  parseMedicineBarcode,
+} from "./scanner.js";
 
 // Validation patterns matching backend schema rules
 const SCHEDULES = ["OTC", "H", "H1", "X"];
@@ -57,6 +63,7 @@ let catalogKind = "categories";
 let catalogResult = null;
 let saltRowSeq = 0;
 let searchDebounceTimer = null;
+let scanPendingMissingFill = false;
 
 function toNumber(value) {
   const number = Number(value);
@@ -856,11 +863,18 @@ export async function openProductDialog(mode, product = null) {
   setDialogMessage(message, "");
   form.reset();
   hideCatalogSuggestions();
+  scanPendingMissingFill = false;
+  closeScannerPanel();
 
   const saltListEl = document.getElementById("salt-list");
   if (saltListEl) saltListEl.replaceChildren();
 
   const isAddMode = mode === "add";
+  const scanBtn = document.getElementById("scan-product-btn");
+  if (scanBtn) {
+    scanBtn.hidden = !isAddMode;
+    scanBtn.setAttribute("aria-expanded", "false");
+  }
   if (batchFieldset) {
     batchFieldset.hidden = !isAddMode;
     batchFieldset.disabled = !isAddMode;
@@ -1063,108 +1077,165 @@ export function hideCatalogSuggestions() {
   }
 }
 
-export async function applyCatalogSuggestion(item) {
+async function ensureBrandOption(brandName, brandSelect) {
+  const cleanBrand = String(brandName || "").trim();
+  if (!cleanBrand) return null;
+
+  let match = lookups.brands.find(function findBrand(b) {
+    return b.name.toLowerCase() === cleanBrand.toLowerCase();
+  });
+
+  if (!match) {
+    try {
+      const res = await request("POST", DASHBOARD_PATHS.brands, { body: { name: cleanBrand } });
+      if (res && res.id) {
+        match = res;
+        lookups.brands.push(res);
+        lookups.brands.sort(sortByName);
+        if (brandSelect) {
+          brandSelect.append(new Option(res.name, String(res.id)));
+        }
+      }
+    } catch {
+      match = lookups.brands.find(function findBrandFallback(b) {
+        return b.name.toLowerCase() === cleanBrand.toLowerCase();
+      });
+    }
+  }
+
+  return match || null;
+}
+
+async function ensureSaltRecord(saltName) {
+  const cleanSalt = String(saltName || "").trim();
+  if (!cleanSalt) return null;
+
+  let salt = findSaltByName(cleanSalt);
+  if (!salt) {
+    try {
+      const res = await request("POST", DASHBOARD_PATHS.salts, { body: { name: cleanSalt } });
+      if (res && res.id) {
+        salt = res;
+        lookups.salts.push(res);
+        lookups.salts.sort(sortByName);
+        refreshSaltDatalist();
+      }
+    } catch {
+      salt = findSaltByName(cleanSalt);
+    }
+  }
+  return salt || null;
+}
+
+export async function applyCatalogSuggestion(item, options = {}) {
   const form = document.getElementById("product-form");
   if (!form || !item) return;
 
-  // Fill text and select fields
-  if (form.elements["name"]) form.elements["name"].value = item.name || "";
-  if (item.form && form.elements["form"]) {
-    const cleanForm = String(item.form).trim().toLowerCase();
-    const matchOption = Array.from(form.elements["form"].options).find(
-      (opt) => opt.value.toLowerCase() === cleanForm || opt.value.toLowerCase() === cleanForm.replace(/s$/, "")
-    );
-    if (matchOption) {
-      form.elements["form"].value = matchOption.value;
-    } else {
-      form.elements["form"].value = item.form;
+  const onlyMissing = Boolean(options && options.onlyMissing);
+
+  // Fill text and select fields (respecting onlyMissing when called after QR scan)
+  if (form.elements["name"]) {
+    if (!onlyMissing || !form.elements["name"].value.trim()) {
+      form.elements["name"].value = item.name || "";
     }
   }
-  if (item.pack_size && form.elements["pack_size"]) form.elements["pack_size"].value = item.pack_size;
-  if (item.image_url && form.elements["image_url"]) form.elements["image_url"].value = item.image_url;
+
+  if (item.form && form.elements["form"]) {
+    const currentForm = form.elements["form"].value;
+    if (!onlyMissing || !currentForm || currentForm === "Tablet") {
+      const cleanForm = String(item.form).trim().toLowerCase();
+      const matchOption = Array.from(form.elements["form"].options).find(
+        (opt) => opt.value.toLowerCase() === cleanForm || opt.value.toLowerCase() === cleanForm.replace(/s$/, "")
+      );
+      if (matchOption) {
+        form.elements["form"].value = matchOption.value;
+      } else {
+        form.elements["form"].value = item.form;
+      }
+    }
+  }
+
+  if (item.pack_size && form.elements["pack_size"]) {
+    if (!onlyMissing || !form.elements["pack_size"].value.trim()) {
+      form.elements["pack_size"].value = item.pack_size;
+    }
+  }
+
+  if (item.image_url && form.elements["image_url"]) {
+    if (!onlyMissing || !form.elements["image_url"].value.trim()) {
+      form.elements["image_url"].value = item.image_url;
+    }
+  }
+
   if (form.elements["description"]) {
-    form.elements["description"].value = item.uses || item.description || "";
+    if (!onlyMissing || !form.elements["description"].value.trim()) {
+      form.elements["description"].value = item.uses || item.description || "";
+    }
   }
+
   if (form.elements["side_effects"]) {
-    form.elements["side_effects"].value = item.side_effects || "";
+    if (!onlyMissing || !form.elements["side_effects"].value.trim()) {
+      form.elements["side_effects"].value = item.side_effects || "";
+    }
   }
+
   if (form.elements["dosage_information"]) {
-    form.elements["dosage_information"].value = item.dosage_information || "";
+    if (!onlyMissing || !form.elements["dosage_information"].value.trim()) {
+      form.elements["dosage_information"].value = item.dosage_information || "";
+    }
   }
+
   if (form.elements["storage_condition"]) {
-    form.elements["storage_condition"].value = item.storage_condition || "Store in a cool, dry place";
+    const currentStorage = form.elements["storage_condition"].value.trim();
+    if (!onlyMissing || !currentStorage || currentStorage === "Store in a cool, dry place") {
+      form.elements["storage_condition"].value = item.storage_condition || "Store in a cool, dry place";
+    }
   }
 
   // Match Brand from lookups
   if (form.elements["brand_id"]) {
-    if (item.brand) {
-      const cleanBrand = String(item.brand).trim();
-      let match = lookups.brands.find(
-        (b) => b.name.toLowerCase() === cleanBrand.toLowerCase()
-      );
-      if (!match && cleanBrand) {
-        try {
-          const res = await request("POST", DASHBOARD_PATHS.brands, { body: { name: cleanBrand } });
-          if (res && res.id) {
-            match = res;
-            lookups.brands.push(res);
-            lookups.brands.sort(sortByName);
-            form.elements["brand_id"].append(new Option(res.name, String(res.id)));
-          }
-        } catch {
-          match = lookups.brands.find(
-            (b) => b.name.toLowerCase() === cleanBrand.toLowerCase()
-          );
+    if (!onlyMissing || !form.elements["brand_id"].value) {
+      if (item.brand) {
+        const match = await ensureBrandOption(item.brand, form.elements["brand_id"]);
+        if (match) {
+          form.elements["brand_id"].value = String(match.id);
+        } else if (!onlyMissing) {
+          form.elements["brand_id"].value = "";
         }
-      }
-      if (match) {
-        form.elements["brand_id"].value = String(match.id);
-      } else {
+      } else if (!onlyMissing) {
         form.elements["brand_id"].value = "";
       }
-    } else {
-      form.elements["brand_id"].value = "";
+      setFieldError(form.elements["brand_id"], "");
     }
-    setFieldError(form.elements["brand_id"], "");
   }
 
-  // Pre-fill Salts
+  // Pre-fill Salts (only if not already populated when onlyMissing is true)
   const saltListEl = document.getElementById("salt-list");
   if (saltListEl) {
-    saltListEl.replaceChildren();
-    const rawSalts = Array.isArray(item.salts) ? item.salts : (item.salts ? [item.salts] : []);
-    if (rawSalts.length > 0) {
-      for (const s of rawSalts) {
-        let saltName = "";
-        let saltStrength = "";
-        if (typeof s === "string") {
-          const m = s.match(/^([^(]+)(?:\((.*)\))?$/);
-          saltName = m ? m[1].trim() : s.trim();
-          saltStrength = m && m[2] ? m[2].trim() : "";
-        } else if (s && typeof s === "object") {
-          saltName = (s.name || s.salt || s.salt_name || "").toString().trim();
-          saltStrength = (s.strength || "").toString().trim();
-        }
-        if (saltName) {
-          let salt = findSaltByName(saltName);
-          if (!salt) {
-            try {
-              const res = await request("POST", DASHBOARD_PATHS.salts, { body: { name: saltName } });
-              if (res && res.id) {
-                salt = res;
-                lookups.salts.push(res);
-                lookups.salts.sort(sortByName);
-                refreshSaltDatalist();
-              }
-            } catch {
-              salt = findSaltByName(saltName);
-            }
+    const hasExistingSalts = onlyMissing && readSalts().length > 0;
+    if (!hasExistingSalts) {
+      saltListEl.replaceChildren();
+      const rawSalts = Array.isArray(item.salts) ? item.salts : (item.salts ? [item.salts] : []);
+      if (rawSalts.length > 0) {
+        for (const s of rawSalts) {
+          let saltName = "";
+          let saltStrength = "";
+          if (typeof s === "string") {
+            const m = s.match(/^([^(]+)(?:\((.*)\))?$/);
+            saltName = m ? m[1].trim() : s.trim();
+            saltStrength = m && m[2] ? m[2].trim() : "";
+          } else if (s && typeof s === "object") {
+            saltName = (s.name || s.salt || s.salt_name || "").toString().trim();
+            saltStrength = (s.strength || "").toString().trim();
           }
-          addSaltRow({ name: saltName, strength: saltStrength });
+          if (saltName) {
+            await ensureSaltRecord(saltName);
+            addSaltRow({ name: saltName, strength: saltStrength });
+          }
         }
+      } else {
+        addSaltRow();
       }
-    } else {
-      addSaltRow();
     }
   }
 
@@ -1261,12 +1332,16 @@ function renderCatalogSuggestions(items, suggestionsEl) {
 
     row.addEventListener("mousedown", (e) => {
       e.preventDefault(); // Prevent input blur before click finishes
-      applyCatalogSuggestion(item);
+      const onlyMissing = scanPendingMissingFill;
+      scanPendingMissingFill = false;
+      applyCatalogSuggestion(item, onlyMissing ? { onlyMissing: true } : undefined);
     });
     row.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") {
         e.preventDefault();
-        applyCatalogSuggestion(item);
+        const onlyMissing = scanPendingMissingFill;
+        scanPendingMissingFill = false;
+        applyCatalogSuggestion(item, onlyMissing ? { onlyMissing: true } : undefined);
       }
     });
 
@@ -1283,6 +1358,8 @@ export function setupCatalogAutocomplete() {
   if (!nameInput || !suggestionsEl) return;
 
   nameInput.addEventListener("input", function handleNameInput(event) {
+    scanPendingMissingFill = false;
+
     // Only provide live suggestions in 'add' mode
     if (productDialogState.mode !== "add") {
       hideCatalogSuggestions();
@@ -1338,12 +1415,261 @@ export function setupCatalogAutocomplete() {
   });
 }
 
+// ===================== PRODUCT QR / BARCODE SCANNER =====================
+
+function setScannerStatus(text, tone = "") {
+  const statusEl = document.getElementById("scanner-status");
+  if (!statusEl) return;
+  statusEl.textContent = text || "";
+  statusEl.className = "scanner-status";
+  if (tone === "error") {
+    statusEl.classList.add("is-error");
+  } else if (tone === "success") {
+    statusEl.classList.add("is-success");
+  }
+}
+
+function closeScannerPanel() {
+  const videoEl = document.getElementById("scanner-video");
+  const panelEl = document.getElementById("scanner-panel");
+  const scanBtn = document.getElementById("scan-product-btn");
+  const cameraSelect = document.getElementById("scanner-camera-select");
+
+  stopCameraScan(videoEl);
+
+  if (panelEl) {
+    panelEl.hidden = true;
+  }
+  if (scanBtn) {
+    scanBtn.setAttribute("aria-expanded", "false");
+  }
+  if (cameraSelect) {
+    cameraSelect.hidden = true;
+  }
+  setScannerStatus("");
+}
+
+async function applyScannedBarcode(rawText) {
+  const form = document.getElementById("product-form");
+  if (!form || productDialogState.mode !== "add") return;
+
+  const parsed = parseMedicineBarcode(rawText);
+  const hasAnyField = Boolean(
+    parsed.name ||
+    parsed.brand ||
+    (parsed.salts && parsed.salts.length > 0) ||
+    parsed.batchNo ||
+    parsed.mfgDate ||
+    parsed.expiryDate
+  );
+
+  if (!hasAnyField) {
+    setScannerStatus(
+      `Scanned code (${parsed.rawText}) has no structured medicine details. Enter product details manually.`,
+      "error"
+    );
+    return;
+  }
+
+  // Field #3: Brand Name -> #p-name
+  if (parsed.name && form.elements["name"]) {
+    form.elements["name"].value = parsed.name;
+    setFieldError(form.elements["name"], "");
+  }
+
+  // Field #4: Manufacturer's Name & Address -> #p-brand
+  if (parsed.brand && form.elements["brand_id"]) {
+    const brandMatch = await ensureBrandOption(parsed.brand, form.elements["brand_id"]);
+    if (brandMatch) {
+      form.elements["brand_id"].value = String(brandMatch.id);
+      setFieldError(form.elements["brand_id"], "");
+    }
+  }
+
+  // Field #2: Proper & Generic Name -> #salt-list
+  if (parsed.salts && parsed.salts.length > 0) {
+    const saltListEl = document.getElementById("salt-list");
+    if (saltListEl) {
+      saltListEl.replaceChildren();
+      for (let i = 0; i < parsed.salts.length; i += 1) {
+        const entry = parsed.salts[i];
+        const saltRecord = await ensureSaltRecord(entry.name);
+        addSaltRow({
+          name: saltRecord ? saltRecord.name : entry.name,
+          strength: entry.strength || "",
+        });
+      }
+    }
+  }
+
+  // Field #5: Batch Number -> #b-no
+  if (parsed.batchNo && form.elements["batch_no"]) {
+    form.elements["batch_no"].value = parsed.batchNo;
+    setFieldError(form.elements["batch_no"], "");
+  }
+
+  // Field #6: Date of Manufacturing -> #b-mfg
+  if (parsed.mfgDate && form.elements["mfg_date"]) {
+    form.elements["mfg_date"].value = parsed.mfgDate;
+    setFieldError(form.elements["mfg_date"], "");
+  }
+
+  // Field #7: Date of Expiry -> #b-exp
+  if (parsed.expiryDate && form.elements["expiry_date"]) {
+    form.elements["expiry_date"].value = parsed.expiryDate;
+    setFieldError(form.elements["expiry_date"], "");
+  }
+
+  closeScannerPanel();
+  showToast("Scanned details applied");
+
+  // Trigger catalog lookup to fill ONLY missing fields (form, pack_size, description, etc.)
+  if (parsed.name && parsed.name.length >= 2) {
+    const suggestionsEl = document.getElementById("p-name-suggestions");
+    const lowerQuery = parsed.name.toLowerCase();
+    try {
+      let items = catalogCache.get(lowerQuery);
+      if (!items) {
+        const path = `${DASHBOARD_PATHS.catalogSuggest}/${encodeURIComponent(parsed.name)}`;
+        items = await request("GET", path, { allowArray: true });
+        catalogCache.set(lowerQuery, items || []);
+      }
+
+      if (Array.isArray(items) && items.length > 0) {
+        const exactMatch = items.find(function findExact(item) {
+          return String(item.name || "").trim().toLowerCase() === lowerQuery;
+        });
+
+        if (items.length === 1 || exactMatch) {
+          scanPendingMissingFill = false;
+          await applyCatalogSuggestion(exactMatch || items[0], { onlyMissing: true });
+        } else if (suggestionsEl) {
+          scanPendingMissingFill = true;
+          renderCatalogSuggestions(items, suggestionsEl);
+        }
+      }
+    } catch {
+      // Catalog lookup is best-effort after scan; QR fields are already populated
+    }
+  }
+}
+
+function populateCameraSelect(cameraSelect, devices) {
+  if (!cameraSelect) return;
+  cameraSelect.replaceChildren();
+
+  if (!Array.isArray(devices) || devices.length <= 1) {
+    cameraSelect.hidden = true;
+    return;
+  }
+
+  for (let i = 0; i < devices.length; i += 1) {
+    const dev = devices[i];
+    const label = dev.label || `Camera ${i + 1}`;
+    cameraSelect.append(new Option(label, dev.deviceId));
+  }
+  cameraSelect.hidden = false;
+}
+
+function beginCameraScan(deviceId = "") {
+  const videoEl = document.getElementById("scanner-video");
+  const cameraSelect = document.getElementById("scanner-camera-select");
+  setScannerStatus("Starting camera... Point it at the medicine QR code or barcode.");
+
+  startCameraScan({
+    videoElement: videoEl,
+    deviceId,
+    onCamerasReady: function handleCamerasReady(devices) {
+      populateCameraSelect(cameraSelect, devices);
+      if (deviceId && cameraSelect) {
+        cameraSelect.value = deviceId;
+      }
+    },
+    onResult: function handleScanSuccess(rawText) {
+      applyScannedBarcode(rawText);
+    },
+    onError: function handleScanError(errorMessage) {
+      setScannerStatus(errorMessage, "error");
+    },
+  });
+}
+
+function setupProductScanner() {
+  const scanBtn = document.getElementById("scan-product-btn");
+  const panelEl = document.getElementById("scanner-panel");
+  const stopBtn = document.getElementById("scanner-stop-btn");
+  const cameraSelect = document.getElementById("scanner-camera-select");
+  const fileInput = document.getElementById("scanner-file-input");
+  const productDialog = document.getElementById("product-dialog");
+
+  if (!scanBtn || !panelEl) return;
+
+  scanBtn.addEventListener("click", function handleScanToggle() {
+    if (productDialogState.mode !== "add") return;
+
+    if (!panelEl.hidden) {
+      closeScannerPanel();
+      return;
+    }
+
+    panelEl.hidden = false;
+    scanBtn.setAttribute("aria-expanded", "true");
+    beginCameraScan(cameraSelect ? cameraSelect.value : "");
+  });
+
+  if (stopBtn) {
+    stopBtn.addEventListener("click", function handleStopClick() {
+      closeScannerPanel();
+    });
+  }
+
+  if (cameraSelect) {
+    cameraSelect.addEventListener("change", function handleCameraChange() {
+      if (!panelEl.hidden) {
+        beginCameraScan(cameraSelect.value);
+      }
+    });
+  }
+
+  if (fileInput) {
+    fileInput.addEventListener("change", async function handleFileUpload(event) {
+      const file = event.target.files && event.target.files[0];
+      event.target.value = "";
+      if (!file) return;
+
+      stopCameraScan(document.getElementById("scanner-video"));
+      setScannerStatus("Reading QR code / barcode from image...");
+
+      try {
+        const rawText = await scanImageFile(file);
+        await applyScannedBarcode(rawText);
+      } catch (error) {
+        setScannerStatus(error.message || "Could not read QR code from image.", "error");
+      }
+    });
+  }
+
+  if (productDialog) {
+    productDialog.addEventListener("close", function handleDialogClose() {
+      scanPendingMissingFill = false;
+      closeScannerPanel();
+    });
+  }
+
+  document.addEventListener("visibilitychange", function handleVisibilityChange() {
+    if (document.hidden && !panelEl.hidden) {
+      closeScannerPanel();
+    }
+  });
+}
+
 // ===================== INITIALIZE PRODUCTS FEATURE =====================
 
 export function initProducts() {
   // Pre-load lookups into frontend memory on initialization so edit/add open instantly
   loadLookups().catch(() => {});
   setupCatalogAutocomplete();
+  setupProductScanner();
 
   const addProductBtn = document.getElementById("add-product-btn");
   if (addProductBtn) {

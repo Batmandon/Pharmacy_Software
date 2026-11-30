@@ -391,10 +391,32 @@
     <form id="product-form" class="dialog-body" novalidate>
       <div class="dialog-head">
         <h3 id="product-dialog-title">Add product</h3>
-        <button type="button" class="icon-btn" data-close aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        <div class="dialog-head-actions">
+          <button type="button" class="btn btn-outline btn-sm" id="scan-product-btn" aria-expanded="false" aria-controls="scanner-panel">
+            <i class="fa-solid fa-qrcode" aria-hidden="true"></i> Scan QR / Barcode
+          </button>
+          <button type="button" class="icon-btn" data-close aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+        </div>
       </div>
 
       <div id="product-message" class="form-message" role="alert"></div>
+
+      <section id="scanner-panel" class="scanner-panel" hidden aria-label="QR and barcode scanner">
+        <div class="scanner-toolbar">
+          <select id="scanner-camera-select" class="input input-sm" aria-label="Select camera" hidden></select>
+          <label class="btn btn-outline btn-sm scanner-upload-btn" for="scanner-file-input">
+            <i class="fa-solid fa-image" aria-hidden="true"></i> Upload image
+          </label>
+          <input type="file" id="scanner-file-input" accept="image/*" hidden>
+          <button type="button" class="btn btn-ghost btn-sm" id="scanner-stop-btn">
+            <i class="fa-solid fa-stop" aria-hidden="true"></i> Stop
+          </button>
+        </div>
+        <div class="scanner-viewport">
+          <video id="scanner-video" class="scanner-video" autoplay muted playsinline></video>
+        </div>
+        <p id="scanner-status" class="scanner-status" role="status" aria-live="polite"></p>
+      </section>
 
       <fieldset data-group="product">
         <legend>Product</legend>
