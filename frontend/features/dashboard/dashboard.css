@@ -645,6 +645,71 @@ legend {
   width: min(760px, 94vw);
 }
 
+/* ==================== QR / BARCODE SCANNER PANEL ==================== */
+.dialog-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.scanner-panel {
+  border: 1px solid var(--color-border, #dde5ec);
+  border-radius: var(--radius-lg, 0.75rem);
+  background: var(--color-bg, #f6f9fb);
+  padding: 12px;
+  margin-bottom: 16px;
+}
+
+.scanner-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.scanner-toolbar .input-sm {
+  flex: 1 1 180px;
+  min-width: 0;
+}
+
+.scanner-upload-btn {
+  cursor: pointer;
+}
+
+.scanner-viewport {
+  position: relative;
+  width: 100%;
+  max-height: 260px;
+  background: #0f1b2d;
+  border-radius: var(--radius-md, 0.5rem);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.scanner-video {
+  width: 100%;
+  max-height: 260px;
+  object-fit: cover;
+  display: block;
+}
+
+.scanner-status {
+  margin: 8px 0 0;
+  font-size: 0.85rem;
+  color: var(--color-text-muted, #64748b);
+}
+
+.scanner-status.is-error {
+  color: var(--color-danger, #dc2626);
+}
+
+.scanner-status.is-success {
+  color: var(--color-primary-dark, #0b7c72);
+}
+
 /* ==================== RESPONSIVE DASHBOARD ==================== */
 @media (max-width: 1100px) {
   .alerts {
