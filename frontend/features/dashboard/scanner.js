@@ -6,22 +6,30 @@
 
 const ZXING_ESM_URL = "https://cdn.jsdelivr.net/npm/@zxing/browser@0.1.5/+esm";
 
+let zxingModule = null;
 let zxingModulePromise = null;
 let activeControls = null;
 let activeVideoElement = null;
 let scanSessionId = 0;
 
 /**
- * Lazy-load @zxing/browser ESM module once and cache the promise.
+ * Lazy-load @zxing/browser ESM module once and cache it.
  */
 async function loadZxing() {
-  if (!zxingModulePromise) {
-    zxingModulePromise = import(ZXING_ESM_URL).catch(function handleImportError(error) {
-      zxingModulePromise = null;
-      throw new Error(`Could not load barcode scanner library. ${error.message || ""}`.trim());
-    });
+  if (zxingModule) {
+    return zxingModule;
   }
-  return zxingModulePromise;
+  if (!zxingModulePromise) {
+    zxingModulePromise = import(ZXING_ESM_URL);
+  }
+  try {
+    zxingModule = await zxingModulePromise;
+    return zxingModule;
+  } catch (error) {
+    zxingModulePromise = null;
+    const detail = error && error.message ? error.message : "";
+    throw new Error(`Could not load barcode scanner library. ${detail}`.trim());
+  }
 }
 
 /**
@@ -103,6 +111,29 @@ export function stopCameraScan(videoElement = null) {
 }
 
 /**
+ * Process a single video frame decode callback from ZXing.
+ */
+function handleDecodedFrame(scanState, result, error, frameControls) {
+  if (scanState.sessionId !== scanSessionId || scanState.hasResolved) {
+    return;
+  }
+  if (result) {
+    scanState.hasResolved = true;
+    if (frameControls && typeof frameControls.stop === "function") {
+      frameControls.stop();
+    }
+    stopCameraScan(scanState.videoElement);
+    if (scanState.onResult) {
+      scanState.onResult(result.getText());
+    }
+    return;
+  }
+  if (error && !isNotFoundError(error)) {
+    // Non-fatal frame decode errors are ignored while streaming
+  }
+}
+
+/**
  * Start live camera scanning on the given <video> element.
  */
 export async function startCameraScan(options) {
@@ -153,29 +184,18 @@ export async function startCameraScan(options) {
     }
 
     const selectedDeviceId = deviceId || pickPreferredDeviceId(devices);
-    let hasResolved = false;
+    const scanState = {
+      sessionId: currentSession,
+      videoElement,
+      onResult,
+      hasResolved: false,
+    };
 
     const controls = await reader.decodeFromVideoDevice(
       selectedDeviceId,
       videoElement,
-      function handleFrame(result, error, frameControls) {
-        if (currentSession !== scanSessionId || hasResolved) {
-          return;
-        }
-        if (result) {
-          hasResolved = true;
-          if (frameControls && typeof frameControls.stop === "function") {
-            frameControls.stop();
-          }
-          stopCameraScan(videoElement);
-          if (onResult) {
-            onResult(result.getText());
-          }
-          return;
-        }
-        if (error && !isNotFoundError(error)) {
-          // Non-fatal frame decode errors are ignored while streaming
-        }
+      (result, error, frameControls) => {
+        handleDecodedFrame(scanState, result, error, frameControls);
       }
     );
 

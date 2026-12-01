@@ -15,3 +15,5 @@ backend/app/uploads/
 api-docs/postman/
 api-docs/.postman/
 GEMINI.md
+.agents/
+AGENTS.md
