@@ -103,6 +103,42 @@
           <button type="submit" class="btn">Register</button>
         </form>
 
+        <form id="otp-form" hidden novalidate>
+          <p class="otp-banner">
+            Enter the 6-digit verification code sent to <span id="otp-email-display"></span>.
+          </p>
+
+          <div class="field">
+            <label for="otp-code">Verification Code</label>
+            <div class="input-wrap">
+              <i class="fa-solid fa-key"></i>
+              <input
+                type="text"
+                id="otp-code"
+                name="otp"
+                inputmode="numeric"
+                autocomplete="one-time-code"
+                minlength="6"
+                maxlength="6"
+                pattern="\d{6}"
+                placeholder="Enter 6-digit code"
+                required
+              >
+            </div>
+          </div>
+
+          <div class="otp-actions">
+            <span id="otp-timer-text" class="otp-timer"></span>
+            <div class="otp-action-buttons">
+              <button type="button" id="resend-otp-btn" class="link-btn">Resend Code</button>
+              <button type="button" id="edit-details-btn" class="link-btn btn-secondary">Edit Details</button>
+            </div>
+          </div>
+
+          <p id="otp-message" class="form-message" role="status" aria-live="polite" hidden></p>
+          <button type="submit" id="verify-otp-btn" class="btn">Verify &amp; Create Account</button>
+        </form>
+
         <p class="switch">Already have an account? <a href="login.html">Login</a></p>
         <p class="secure"><i class="fa-solid fa-shield-halved"></i> 100% Secure Checkout</p>
       </div>

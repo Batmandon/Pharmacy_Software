@@ -334,6 +334,87 @@
   gap: var(--space-1-5, 0.375rem);
 }
 
+/* ==================== OTP VERIFICATION STEP ==================== */
+#register-form[hidden],
+#otp-form[hidden] {
+  display: none;
+}
+
+.otp-banner {
+  margin: 0 0 18px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--color-bg, #f6f9fb);
+  border: 1px solid var(--color-border, #dde5ec);
+  font-size: 0.9rem;
+  line-height: var(--line-height-base, 1.5);
+  color: var(--color-text-body, #1e293b);
+}
+
+.otp-banner span {
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--color-text-main, #0f1b2d);
+  word-break: break-word;
+}
+
+#otp-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-size: 1.15rem;
+  font-weight: var(--font-weight-semibold, 600);
+  letter-spacing: 0.3em;
+}
+
+#otp-code::placeholder {
+  font-family: var(--font-family-base);
+  font-size: 0.95rem;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+.otp-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  margin: 4px 0 18px;
+  font-size: 0.85rem;
+  color: var(--color-text-muted, #64748b);
+}
+
+.otp-action-buttons {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.link-btn {
+  background: none;
+  border: none;
+  padding: 0;
+  font: inherit;
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--color-primary, #0d9488);
+  cursor: pointer;
+}
+
+.link-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.link-btn:disabled {
+  color: var(--color-text-light, #94a3b8);
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  color: var(--color-text-muted, #64748b);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  color: var(--color-text-main, #0f1b2d);
+}
+
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 900px) {
   .auth-wrapper {
