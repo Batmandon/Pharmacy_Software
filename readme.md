@@ -156,6 +156,6 @@ Open `http://localhost:5500`. The local API URL is configured in
 
 ## New Features added 
 
-- While adding medicines our software will show you suggestions for matching medicines. This will avoid burden for you typing manually whole thing. -> ADDED
-- Planning to add a Qr code scanner this is for same reason of avoiding burden from you to add medicines manually. -> ADDED
+- While adding medicines our software will show you suggestions for matching medicines. This will avoid burden for you typing manually whole thing.
+- Added Qr code scanner this is for same reason of avoiding burden from you to add medicines manually.
   
