@@ -12,8 +12,11 @@ from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
+from slowapi import _rate_limit_exceeded_handler
+from slowapi.errors import RateLimitExceeded
 from features.products.routes import products_feature_router
 from features.auth.auth_routes import router as auth_router
+from features.auth.rate_limiter import limiter
 from features.address.address_router import router as address_router
 from features.orders.order_router import router as order_router, admin_router as admin_order_router
 from features.orders.prescription_router import router as prescription_router
@@ -33,7 +36,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-@app.exception_handler(RequestValidationError)
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = exc.errors()
     print(f"Validation error on {request.method} {request.url.path}: {errors}", flush=True)
@@ -44,6 +46,10 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
         status_code=422,
         content={"detail": f"Field '{loc}': {msg}", "errors": errors},
     )
+
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+app.add_exception_handler(RequestValidationError, validation_exception_handler)
 
 @app.middleware("http")
 async def log_time(request: Request, call_next):

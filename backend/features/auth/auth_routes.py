@@ -1,6 +1,11 @@
 import logging
+from typing import Annotated
+
 import psycopg
-from fastapi import APIRouter, HTTPException, Request, Response, Depends
+from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+
+from database import get_db
+from features.auth.auth_model import LoginCredentials, RegisterAccount, UpdateProfile
 from features.auth.auth_repo import (
     create_account,
     get_current_user,
@@ -8,19 +13,61 @@ from features.auth.auth_repo import (
     login_credentials,
     logout,
     refresh_access_token,
+    request_signup_otp,
     update_profile,
+    verify_signup_otp_and_create_account,
 )
-from database import get_db
-from features.auth.auth_model import RegisterAccount, LoginCredentials, UpdateProfile
+from features.auth.rate_limiter import limiter
+from shared.logger import get_logger
 
 router = APIRouter(prefix="/auth_routes", tags=["authentication"])
-logger = logging.getLogger(__name__)
+
 
 @router.post("/register")
 def register_user(user: RegisterAccount, conn=Depends(get_db)):
     result = create_account(user, conn)
     if "error" in result:
         raise HTTPException(status_code=400, detail=result["error"])
+    return result
+
+
+@router.post("/register/send-otp")
+@limiter.limit("5/minute")
+def send_signup_otp(
+    request: Request,
+    user: RegisterAccount,
+    logger: Annotated[logging.Logger, Depends(get_logger)],
+    conn=Depends(get_db),
+):
+    try:
+        result = request_signup_otp(user, conn)
+    except psycopg.Error:
+        logger.exception("request_signup_otp failed")
+        raise HTTPException(status_code=500, detail="Could not send verification code.")
+    if "error" in result:
+        raise HTTPException(status_code=result["status_code"], detail=result["error"])
+    return result
+
+
+@router.post("/register/verify-otp")
+@limiter.limit("10/minute")
+def verify_signup_otp(
+    request: Request,
+    user: RegisterAccount,
+    otp: Annotated[str, Body(embed=True, min_length=6, max_length=6, pattern=r"^\d{6}$")],
+    logger: Annotated[logging.Logger, Depends(get_logger)],
+    conn=Depends(get_db),
+):
+    try:
+        result = verify_signup_otp_and_create_account(user, otp, conn)
+    except psycopg.Error:
+        logger.exception("verify_signup_otp_and_create_account failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Could not verify code and create account.",
+        )
+    if "error" in result:
+        raise HTTPException(status_code=result["status_code"], detail=result["error"])
     return result
 
 @router.post("/login")
@@ -31,7 +78,12 @@ def login_user(userlogin: LoginCredentials, response: Response, conn=Depends(get
     return result
 
 @router.post("/refresh_token")
-def refresh_user_token(request: Request, response: Response, conn=Depends(get_db)):
+def refresh_user_token(
+    request: Request,
+    response: Response,
+    logger: Annotated[logging.Logger, Depends(get_logger)],
+    conn=Depends(get_db),
+):
     try:
         return refresh_access_token(request, response, conn)
     except psycopg.Error:
@@ -45,7 +97,11 @@ def refresh_user_token(request: Request, response: Response, conn=Depends(get_db
 #   - the user must still exist in the database -> 401
 #   - database errors -> 500 (details only in the log)
 @router.get("/profile")
-def read_profile(user=Depends(get_current_user), conn=Depends(get_db)):
+def read_profile(
+    logger: Annotated[logging.Logger, Depends(get_logger)],
+    user=Depends(get_current_user),
+    conn=Depends(get_db),
+):
     try:
         result = get_profile(user["sub"], conn)
     except psycopg.Error:
@@ -56,7 +112,12 @@ def read_profile(user=Depends(get_current_user), conn=Depends(get_db)):
     return result
 
 @router.put("/profile")
-def edit_profile(profile: UpdateProfile, user=Depends(get_current_user), conn=Depends(get_db)):
+def edit_profile(
+    profile: UpdateProfile,
+    logger: Annotated[logging.Logger, Depends(get_logger)],
+    user=Depends(get_current_user),
+    conn=Depends(get_db),
+):
     try:
         result = update_profile(user["sub"], profile, conn)
     except psycopg.Error:

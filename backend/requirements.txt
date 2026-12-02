@@ -6,4 +6,5 @@ psycopg[binary,pool]
 PyJWT
 python-dotenv
 python-multipart
+slowapi
 uvicorn

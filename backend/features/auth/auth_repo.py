@@ -1,8 +1,18 @@
 from config import ENVIRONMENT
 from database import get_db
 from features.auth.auth_model import RegisterAccount, LoginCredentials, UpdateProfile
+from features.auth.email_service import EmailDeliveryError, send_otp_email
 from features.auth.jwtoken import create_access_token, create_refresh_token, decode_token
-from features.auth.utils import hash_password, verify_password
+from features.auth.utils import (
+    OTP_EXPIRY_SECONDS,
+    OTP_MAX_ATTEMPTS,
+    OTP_RESEND_COOLDOWN_SECONDS,
+    generate_otp,
+    hash_otp,
+    hash_password,
+    verify_otp_hash,
+    verify_password,
+)
 from fastapi import Response, Request, HTTPException, Depends
 from typing import Literal
 
@@ -78,6 +88,166 @@ def create_account(Register: RegisterAccount, conn):
             cur.execute("INSERT INTO users (first_name, last_name, email, phone, password_hash)  VALUES (%s, %s, %s, %s, %s)", (Register.first_name, Register.last_name, Register.email, Register.phone, hashed_password))
 
             return {"Message": "Account Successfully Created"}
+
+
+def account_exists_by_email_or_phone(cur, normalized_email: str, normalized_phone: str) -> bool:
+    """Return True if a user already exists with the given email or phone."""
+    cur.execute(
+        "SELECT 1 FROM users WHERE lower(email) = %s OR phone = %s LIMIT 1",
+        (normalized_email, normalized_phone),
+    )
+    return cur.fetchone() is not None
+
+
+def request_signup_otp(register_data: RegisterAccount, conn) -> dict:
+    """Generate, store, and email a 6-digit signup OTP if cooldown and uniqueness checks pass."""
+    email = register_data.email.strip().lower()
+    phone = register_data.phone.strip()
+
+    with conn.cursor() as cur:
+        if account_exists_by_email_or_phone(cur, email, phone):
+            return {
+                "error": "Account with this email or phone already exists",
+                "status_code": 400,
+            }
+
+        cur.execute(
+            """
+            SELECT CEIL(
+                EXTRACT(EPOCH FROM (created_at + make_interval(secs => %s) - now()))
+            )::INT AS remaining_seconds
+            FROM email_otps
+            WHERE email = %s
+            """,
+            (OTP_RESEND_COOLDOWN_SECONDS, email),
+        )
+        existing_otp = cur.fetchone()
+        if (
+            existing_otp
+            and existing_otp["remaining_seconds"] is not None
+            and existing_otp["remaining_seconds"] > 0
+        ):
+            remaining = existing_otp["remaining_seconds"]
+            return {
+                "error": f"Please wait {remaining}s before requesting a new code.",
+                "status_code": 429,
+            }
+
+        otp = generate_otp()
+        otp_digest = hash_otp(email, otp)
+
+        cur.execute(
+            """
+            INSERT INTO email_otps (email, otp_hash, attempts, expires_at, created_at)
+            VALUES (%s, %s, 0, now() + make_interval(secs => %s), now())
+            ON CONFLICT (email) DO UPDATE
+            SET otp_hash = EXCLUDED.otp_hash,
+                attempts = 0,
+                expires_at = now() + make_interval(secs => %s),
+                created_at = now()
+            """,
+            (email, otp_digest, OTP_EXPIRY_SECONDS, OTP_EXPIRY_SECONDS),
+        )
+
+        try:
+            send_otp_email(email, otp, expiry_seconds=OTP_EXPIRY_SECONDS)
+        except EmailDeliveryError:
+            cur.execute("DELETE FROM email_otps WHERE email = %s", (email,))
+            conn.commit()
+            return {
+                "error": "Could not send verification email. Please try again.",
+                "status_code": 502,
+            }
+
+    return {
+        "message": "Verification code sent to your email.",
+        "expires_in": OTP_EXPIRY_SECONDS,
+        "resend_cooldown": OTP_RESEND_COOLDOWN_SECONDS,
+    }
+
+
+def verify_signup_otp_and_create_account(
+    register_data: RegisterAccount,
+    otp: str,
+    conn,
+) -> dict:
+    """Verify a one-time signup OTP and create the user account on success."""
+    email = register_data.email.strip().lower()
+    phone = register_data.phone.strip()
+
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT id, otp_hash, attempts, expires_at, (expires_at <= now()) AS is_expired
+            FROM email_otps
+            WHERE email = %s
+            """,
+            (email,),
+        )
+        otp_row = cur.fetchone()
+
+        if otp_row is None:
+            return {
+                "error": "No active verification code found. Please request a new one.",
+                "status_code": 400,
+            }
+
+        if otp_row["is_expired"]:
+            cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+            conn.commit()
+            return {
+                "error": "Verification code has expired. Please request a new one.",
+                "status_code": 400,
+            }
+
+        if otp_row["attempts"] >= OTP_MAX_ATTEMPTS:
+            cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+            conn.commit()
+            return {
+                "error": "Too many failed attempts. Please request a new code.",
+                "status_code": 400,
+            }
+
+        if not verify_otp_hash(email, otp, otp_row["otp_hash"]):
+            next_attempts = otp_row["attempts"] + 1
+            if next_attempts >= OTP_MAX_ATTEMPTS:
+                cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+            else:
+                cur.execute(
+                    "UPDATE email_otps SET attempts = attempts + 1 WHERE id = %s",
+                    (otp_row["id"],),
+                )
+            conn.commit()
+            return {
+                "error": "Invalid verification code.",
+                "status_code": 400,
+            }
+
+        cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+
+        if account_exists_by_email_or_phone(cur, email, phone):
+            conn.commit()
+            return {
+                "error": "Account with this email or phone already exists",
+                "status_code": 400,
+            }
+
+        hashed_password = hash_password(register_data.password)
+        cur.execute(
+            """
+            INSERT INTO users (first_name, last_name, email, phone, password_hash)
+            VALUES (%s, %s, %s, %s, %s)
+            """,
+            (
+                register_data.first_name.strip(),
+                register_data.last_name.strip(),
+                email,
+                phone,
+                hashed_password,
+            ),
+        )
+
+    return {"message": "Account successfully created"}
 
 def login_credentials(userlogin: LoginCredentials, conn, response: Response):
     with conn.cursor() as cur:
