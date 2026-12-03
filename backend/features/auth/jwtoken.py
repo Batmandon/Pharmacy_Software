@@ -8,6 +8,7 @@ if not SECRET_KEY:
 
 ACCESS_TTL = timedelta(minutes=15)
 REFRESH_TTL = timedelta(days=7)
+RESET_TTL = timedelta(minutes=5)
 
 
 # ---------- token helpers ----------
@@ -40,6 +41,20 @@ def create_refresh_token(data: dict) -> str:
         return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
     except Exception as e:
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Refresh token creation failed") from e
+
+def create_reset_token(email: str) -> str:
+    """Create a short-lived JWT authorizing a password reset for the given email."""
+    try:
+        now = datetime.now(timezone.utc)
+        payload = {
+            "sub": email.strip().lower(),
+            "iat": now,
+            "exp": now + RESET_TTL,
+            "token_type": "password_reset",
+        }
+        return jwt.encode(payload, SECRET_KEY, algorithm=ALGORITHM)
+    except Exception as e:
+        raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, "Reset token creation failed") from e
 
 def decode_token(token: str, expected_type: str) -> dict:
     try:

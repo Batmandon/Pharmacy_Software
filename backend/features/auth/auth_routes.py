@@ -1,5 +1,6 @@
 from typing import Annotated
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
+from pydantic import EmailStr
 
 from database import get_db
 from features.auth.auth_model import LoginCredentials, RegisterAccount, UpdateProfile
@@ -10,8 +11,11 @@ from features.auth.auth_repo import (
     login_credentials,
     logout,
     refresh_access_token,
+    request_password_reset_otp,
     request_signup_otp,
+    reset_password_with_token,
     update_profile,
+    verify_password_reset_otp,
     verify_signup_otp_and_create_account,
 )
 from shared.rate_limiter import rate_limit_dependency
@@ -42,6 +46,51 @@ def verify_signup_otp(
     conn=Depends(get_db),
 ):
     result = verify_signup_otp_and_create_account(user, otp, conn)
+    if "error" in result:
+        raise HTTPException(status_code=result["status_code"], detail=result["error"])
+    return result
+
+
+@router.post(
+    "/forgot-password/send-otp",
+    dependencies=[Depends(rate_limit_dependency("5/minute", "forgot_send_otp"))],
+)
+def send_forgot_password_otp(
+    email: Annotated[EmailStr, Body(embed=True)],
+    conn=Depends(get_db),
+):
+    result = request_password_reset_otp(str(email), conn)
+    if "error" in result:
+        raise HTTPException(status_code=result["status_code"], detail=result["error"])
+    return result
+
+
+@router.post(
+    "/forgot-password/verify-otp",
+    dependencies=[Depends(rate_limit_dependency("10/minute", "forgot_verify_otp"))],
+)
+def verify_forgot_password_otp(
+    email: Annotated[EmailStr, Body(embed=True)],
+    otp: Annotated[str, Body(embed=True, min_length=6, max_length=6, pattern=r"^\d{6}$")],
+    conn=Depends(get_db),
+):
+    result = verify_password_reset_otp(str(email), otp, conn)
+    if "error" in result:
+        raise HTTPException(status_code=result["status_code"], detail=result["error"])
+    return result
+
+
+@router.post(
+    "/forgot-password/reset",
+    dependencies=[Depends(rate_limit_dependency("5/minute", "forgot_reset_password"))],
+)
+def reset_forgot_password(
+    reset_token: Annotated[str, Body(embed=True, min_length=10)],
+    new_password: Annotated[str, Body(embed=True, min_length=8, max_length=20)],
+    response: Response,
+    conn=Depends(get_db),
+):
+    result = reset_password_with_token(reset_token, new_password, conn, response)
     if "error" in result:
         raise HTTPException(status_code=result["status_code"], detail=result["error"])
     return result

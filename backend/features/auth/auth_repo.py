@@ -2,7 +2,12 @@ from config import ENVIRONMENT
 from database import get_db
 from features.auth.auth_model import RegisterAccount, LoginCredentials, UpdateProfile
 from features.auth.email_service import EmailDeliveryError, send_otp_email
-from features.auth.jwtoken import create_access_token, create_refresh_token, decode_token
+from features.auth.jwtoken import (
+    create_access_token,
+    create_refresh_token,
+    create_reset_token,
+    decode_token,
+)
 from features.auth.utils import (
     OTP_EXPIRY_SECONDS,
     OTP_MAX_ATTEMPTS,
@@ -99,6 +104,134 @@ def account_exists_by_email_or_phone(cur, normalized_email: str, normalized_phon
     return cur.fetchone() is not None
 
 
+def _send_otp_for_purpose(
+    cur,
+    conn,
+    normalized_email: str,
+    purpose: str,
+    success_message: str,
+) -> dict:
+    """Enforce resend cooldown, store a new OTP for the given purpose, and email it."""
+
+    #Epoch converts interval to seconds, CEIL rounds up to the next integer, and we cast to INT for a clean number of seconds.
+    
+    cur.execute(
+        """
+        SELECT CEIL(
+            EXTRACT(EPOCH FROM (created_at + make_interval(secs => %s) - now()))  
+        )::INT AS remaining_seconds
+        FROM email_otps
+        WHERE email = %s AND purpose = %s
+        """,
+        (OTP_RESEND_COOLDOWN_SECONDS, normalized_email, purpose),
+    )
+    existing_otp = cur.fetchone()
+    if (
+        existing_otp
+        and existing_otp["remaining_seconds"] is not None
+        and existing_otp["remaining_seconds"] > 0
+    ):
+        remaining = existing_otp["remaining_seconds"]
+        return {
+            "error": f"Please wait {remaining}s before requesting a new code.",
+            "status_code": 429,
+        }
+
+    otp = generate_otp()
+    otp_digest = hash_otp(normalized_email, otp)
+
+    cur.execute(
+        """
+        INSERT INTO email_otps (email, purpose, otp_hash, attempts, expires_at, created_at)
+        VALUES (%s, %s, %s, 0, now() + make_interval(secs => %s), now())
+        ON CONFLICT (email, purpose) DO UPDATE
+        SET otp_hash = EXCLUDED.otp_hash,
+            attempts = 0,
+            expires_at = now() + make_interval(secs => %s),
+            created_at = now()
+        """,
+        (normalized_email, purpose, otp_digest, OTP_EXPIRY_SECONDS, OTP_EXPIRY_SECONDS),
+    )
+
+    try:
+        send_otp_email(normalized_email, otp, expiry_seconds=OTP_EXPIRY_SECONDS)
+    except EmailDeliveryError:
+        cur.execute(
+            "DELETE FROM email_otps WHERE email = %s AND purpose = %s",
+            (normalized_email, purpose),
+        )
+        conn.commit()
+        return {
+            "error": "Could not send verification email. Please try again.",
+            "status_code": 502,
+        }
+
+    return {
+        "message": success_message,
+        "expires_in": OTP_EXPIRY_SECONDS,
+        "resend_cooldown": OTP_RESEND_COOLDOWN_SECONDS,
+    }
+
+
+def _verify_and_consume_otp(
+    cur,
+    conn,
+    normalized_email: str,
+    otp: str,
+    purpose: str,
+) -> dict | None:
+    """Validate an OTP for the given purpose and delete it on success or terminal failure."""
+    cur.execute(
+        """
+        SELECT id, otp_hash, attempts, expires_at, (expires_at <= now()) AS is_expired
+        FROM email_otps
+        WHERE email = %s AND purpose = %s
+        """,
+        (normalized_email, purpose),
+    )
+    otp_row = cur.fetchone()
+
+    if otp_row is None:
+        return {
+            "error": "No active verification code found. Please request a new one.",
+            "status_code": 400,
+        }
+
+    if otp_row["is_expired"]:
+        cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+        conn.commit()
+        return {
+            "error": "Verification code has expired. Please request a new one.",
+            "status_code": 400,
+        }
+
+    if otp_row["attempts"] >= OTP_MAX_ATTEMPTS:
+        cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+        conn.commit()
+        return {
+            "error": "Too many failed attempts. Please request a new code.",
+            "status_code": 400,
+        }
+
+    if not verify_otp_hash(normalized_email, otp, otp_row["otp_hash"]):
+        next_attempts = otp_row["attempts"] + 1
+        if next_attempts >= OTP_MAX_ATTEMPTS:
+            cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+        else:
+            cur.execute(
+                "UPDATE email_otps SET attempts = attempts + 1 WHERE id = %s",
+                (otp_row["id"],),
+            )
+        conn.commit()
+        return {
+            "error": "Invalid verification code.",
+            "status_code": 400,
+        }
+
+    cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+    return None
+
+
 def request_signup_otp(register_data: RegisterAccount, conn) -> dict:
     """Generate, store, and email a 6-digit signup OTP if cooldown and uniqueness checks pass."""
     email = register_data.email.strip().lower()
@@ -111,59 +244,13 @@ def request_signup_otp(register_data: RegisterAccount, conn) -> dict:
                 "status_code": 400,
             }
 
-        cur.execute(
-            """
-            SELECT CEIL(
-                EXTRACT(EPOCH FROM (created_at + make_interval(secs => %s) - now()))
-            )::INT AS remaining_seconds
-            FROM email_otps
-            WHERE email = %s
-            """,
-            (OTP_RESEND_COOLDOWN_SECONDS, email),
+        return _send_otp_for_purpose(
+            cur,
+            conn,
+            email,
+            "signup",
+            "Verification code sent to your email.",
         )
-        existing_otp = cur.fetchone()
-        if (
-            existing_otp
-            and existing_otp["remaining_seconds"] is not None
-            and existing_otp["remaining_seconds"] > 0
-        ):
-            remaining = existing_otp["remaining_seconds"]
-            return {
-                "error": f"Please wait {remaining}s before requesting a new code.",
-                "status_code": 429,
-            }
-
-        otp = generate_otp()
-        otp_digest = hash_otp(email, otp)
-
-        cur.execute(
-            """
-            INSERT INTO email_otps (email, otp_hash, attempts, expires_at, created_at)
-            VALUES (%s, %s, 0, now() + make_interval(secs => %s), now())
-            ON CONFLICT (email) DO UPDATE
-            SET otp_hash = EXCLUDED.otp_hash,
-                attempts = 0,
-                expires_at = now() + make_interval(secs => %s),
-                created_at = now()
-            """,
-            (email, otp_digest, OTP_EXPIRY_SECONDS, OTP_EXPIRY_SECONDS),
-        )
-
-        try:
-            send_otp_email(email, otp, expiry_seconds=OTP_EXPIRY_SECONDS)
-        except EmailDeliveryError:
-            cur.execute("DELETE FROM email_otps WHERE email = %s", (email,))
-            conn.commit()
-            return {
-                "error": "Could not send verification email. Please try again.",
-                "status_code": 502,
-            }
-
-    return {
-        "message": "Verification code sent to your email.",
-        "expires_in": OTP_EXPIRY_SECONDS,
-        "resend_cooldown": OTP_RESEND_COOLDOWN_SECONDS,
-    }
 
 
 def verify_signup_otp_and_create_account(
@@ -176,54 +263,9 @@ def verify_signup_otp_and_create_account(
     phone = register_data.phone.strip()
 
     with conn.cursor() as cur:
-        cur.execute(
-            """
-            SELECT id, otp_hash, attempts, expires_at, (expires_at <= now()) AS is_expired
-            FROM email_otps
-            WHERE email = %s
-            """,
-            (email,),
-        )
-        otp_row = cur.fetchone()
-
-        if otp_row is None:
-            return {
-                "error": "No active verification code found. Please request a new one.",
-                "status_code": 400,
-            }
-
-        if otp_row["is_expired"]:
-            cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
-            conn.commit()
-            return {
-                "error": "Verification code has expired. Please request a new one.",
-                "status_code": 400,
-            }
-
-        if otp_row["attempts"] >= OTP_MAX_ATTEMPTS:
-            cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
-            conn.commit()
-            return {
-                "error": "Too many failed attempts. Please request a new code.",
-                "status_code": 400,
-            }
-
-        if not verify_otp_hash(email, otp, otp_row["otp_hash"]):
-            next_attempts = otp_row["attempts"] + 1
-            if next_attempts >= OTP_MAX_ATTEMPTS:
-                cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
-            else:
-                cur.execute(
-                    "UPDATE email_otps SET attempts = attempts + 1 WHERE id = %s",
-                    (otp_row["id"],),
-                )
-            conn.commit()
-            return {
-                "error": "Invalid verification code.",
-                "status_code": 400,
-            }
-
-        cur.execute("DELETE FROM email_otps WHERE id = %s", (otp_row["id"],))
+        otp_error = _verify_and_consume_otp(cur, conn, email, otp, "signup")
+        if otp_error is not None:
+            return otp_error
 
         if account_exists_by_email_or_phone(cur, email, phone):
             conn.commit()
@@ -248,6 +290,88 @@ def verify_signup_otp_and_create_account(
         )
 
     return {"message": "Account successfully created"}
+
+
+def request_password_reset_otp(email: str, conn) -> dict:
+    """Send a password-reset OTP if the email exists, returning a neutral response either way."""
+    normalized_email = email.strip().lower()
+    neutral_message = "If an account exists for that email, a verification code has been sent."
+
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM users WHERE lower(email) = %s LIMIT 1",
+            (normalized_email,),
+        )
+        if cur.fetchone() is None:
+            return {
+                "message": neutral_message,
+                "expires_in": OTP_EXPIRY_SECONDS,
+                "resend_cooldown": OTP_RESEND_COOLDOWN_SECONDS,
+            }
+
+        return _send_otp_for_purpose(
+            cur,
+            conn,
+            normalized_email,
+            "password_reset",
+            neutral_message,
+        )
+
+
+def verify_password_reset_otp(email: str, otp: str, conn) -> dict:
+    """Verify a password-reset OTP and return a short-lived password reset token."""
+    normalized_email = email.strip().lower()
+
+    with conn.cursor() as cur:
+        otp_error = _verify_and_consume_otp(
+            cur,
+            conn,
+            normalized_email,
+            otp,
+            "password_reset",
+        )
+        if otp_error is not None:
+            return otp_error
+
+    return {
+        "message": "Code verified.",
+        "reset_token": create_reset_token(normalized_email),
+    }
+
+
+def reset_password_with_token(
+    reset_token: str,
+    new_password: str,
+    conn,
+    response: Response,
+) -> dict:
+    """Validate a password-reset JWT, update the user's password, and clear auth cookies."""
+    payload = decode_token(reset_token, "password_reset")
+    email = payload.get("sub")
+    if not email:
+        raise HTTPException(status_code=401, detail="Invalid token")
+
+    normalized_email = email.strip().lower()
+    with conn.cursor() as cur:
+        cur.execute(
+            "SELECT 1 FROM users WHERE lower(email) = %s LIMIT 1",
+            (normalized_email,),
+        )
+        if cur.fetchone() is None:
+            return {"error": "Account not found.", "status_code": 404}
+
+        hashed_password = hash_password(new_password)
+        cur.execute(
+            """
+            UPDATE users
+            SET password_hash = %s, updated_at = now()
+            WHERE lower(email) = %s
+            """,
+            (hashed_password, normalized_email),
+        )
+
+    logout(response)
+    return {"message": "Password updated successfully. Please log in."}
 
 def login_credentials(userlogin: LoginCredentials, conn, response: Response):
     with conn.cursor() as cur:

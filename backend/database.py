@@ -48,12 +48,21 @@ def init_db():
 
     CREATE TABLE IF NOT EXISTS email_otps (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        email TEXT NOT NULL UNIQUE,
+        email TEXT NOT NULL,
+        purpose TEXT NOT NULL DEFAULT 'signup',
         otp_hash TEXT NOT NULL,
         attempts INT NOT NULL DEFAULT 0 CHECK (attempts >= 0),
         expires_at TIMESTAMPTZ NOT NULL,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+        UNIQUE (email, purpose)
     );
+
+    ALTER TABLE email_otps
+        ADD COLUMN IF NOT EXISTS purpose TEXT NOT NULL DEFAULT 'signup';
+    ALTER TABLE email_otps
+        DROP CONSTRAINT IF EXISTS email_otps_email_key;
+    CREATE UNIQUE INDEX IF NOT EXISTS email_otps_email_purpose_key
+        ON email_otps (email, purpose);
 
     CREATE TABLE IF NOT EXISTS categories (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
