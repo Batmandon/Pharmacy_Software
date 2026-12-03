@@ -12,11 +12,6 @@ from features.orders.order_repo import (
 )
 from features.orders.order_model import AddCartItem, OrderStatus, PlaceOrder, UpdateOrderStatus
 
-import logging
-import psycopg
-
-
-logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/orders", tags=["orders"])
 
@@ -58,14 +53,7 @@ def delete_cart_item(
             detail="Authenticated user no longer exists.",
         )
 
-    try:
-        result = repository.delete_cart_item(user_id, product_id)
-    except psycopg.Error:
-        logger.exception("delete_cart_item failed")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Could not remove cart item.",
-        )
+    result = repository.delete_cart_item(user_id, product_id)
 
     if "error" in result:
         raise HTTPException(
@@ -98,12 +86,6 @@ def get_cart_items(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=f"Batch price is not set for {e.product_name}",
-        )
-    except psycopg.Error:
-        logger.exception("get_cart_items failed")
-        raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-            detail="Could not fetch cart items.",
         )
 
     if "error" in result:
@@ -142,9 +124,6 @@ def place_order(
         raise HTTPException(status_code=409, detail=f"Batch price is not set for {e.product_name}")
     except PrescriptionRequired as e:
         raise HTTPException(status_code=400, detail=f"Prescription required for {e.product_name}")
-    except psycopg.Error:
-        logger.exception("place_order failed")     # details go to the log, not the user
-        raise HTTPException(status_code=500, detail="Could not place order")
 
 
 @router.get("")
@@ -160,11 +139,7 @@ def my_orders(
     if user_id is None:
         raise HTTPException(status_code=401, detail="Authenticated user no longer exists.")
 
-    try:
-        return repository.list_orders(user_id, page, page_size)
-    except psycopg.Error:
-        logger.exception("list_orders failed")
-        raise HTTPException(status_code=500, detail="Could not fetch orders")
+    return repository.list_orders(user_id, page, page_size)
 
 
 @router.get("/{order_id}")
@@ -178,11 +153,7 @@ def get_order(
     if user_id is None:
         raise HTTPException(status_code=401, detail="Authenticated user no longer exists.")
 
-    try:
-        order = repository.get_order(order_id, user_id)
-    except psycopg.Error:
-        logger.exception("get_order failed")
-        raise HTTPException(status_code=500, detail="Could not fetch order")
+    order = repository.get_order(order_id, user_id)
 
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -200,11 +171,7 @@ def cancel_order(
     if user_id is None:
         raise HTTPException(status_code=401, detail="Authenticated user no longer exists.")
 
-    try:
-        result = repository.cancel_order(order_id, user_id)
-    except psycopg.Error:
-        logger.exception("cancel_order failed")
-        raise HTTPException(status_code=500, detail="Could not cancel order")
+    result = repository.cancel_order(order_id, user_id)
 
     if "error" in result:
         raise HTTPException(status_code=result["status_code"], detail=result["error"])
@@ -222,12 +189,8 @@ admin_router = APIRouter(
 
 @admin_router.get("/dashboard")
 def dashboard(conn=Depends(get_db)):
-    try:
-        stats = OrderRepository(conn).get_dashboard_stats()
-        counts = ReadProductOperation(conn).get_counts()
-    except psycopg.Error:
-        logger.exception("dashboard failed")
-        raise HTTPException(status_code=500, detail="Could not load dashboard")
+    stats = OrderRepository(conn).get_dashboard_stats()
+    counts = ReadProductOperation(conn).get_counts()
 
     return {**stats, **counts}
 
@@ -239,13 +202,9 @@ def admin_list_orders(
     page_size: int = Query(20, ge=1, le=100),
     conn=Depends(get_db),
 ):
-    try:
-        return OrderRepository(conn).list_all_orders(
-            status_filter.value if status_filter else None, page, page_size
-        )
-    except psycopg.Error:
-        logger.exception("admin_list_orders failed")
-        raise HTTPException(status_code=500, detail="Could not fetch orders")
+    return OrderRepository(conn).list_all_orders(
+        status_filter.value if status_filter else None, page, page_size
+    )
 
 
 @admin_router.get("/orders/{order_id}")
@@ -253,11 +212,7 @@ def admin_get_order(
     order_id: int = Path(gt=0),
     conn=Depends(get_db),
 ):
-    try:
-        order = OrderRepository(conn).get_order_admin(order_id)
-    except psycopg.Error:
-        logger.exception("admin_get_order failed")
-        raise HTTPException(status_code=500, detail="Could not fetch order")
+    order = OrderRepository(conn).get_order_admin(order_id)
 
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
@@ -270,11 +225,7 @@ def update_order_status(
     order_id: int = Path(gt=0),
     conn=Depends(get_db),
 ):
-    try:
-        result = OrderRepository(conn).update_order_status(order_id, body.status.value)
-    except psycopg.Error:
-        logger.exception("update_order_status failed")
-        raise HTTPException(status_code=500, detail="Could not update order status")
+    result = OrderRepository(conn).update_order_status(order_id, body.status.value)
 
     if "error" in result:
         raise HTTPException(status_code=result["status_code"], detail=result["error"])

@@ -1,4 +1,6 @@
 import logging
+from typing import Annotated
+from fastapi import Depends
 
 
 def _configure_app_logger() -> logging.Logger:
@@ -21,3 +23,6 @@ _app_logger = _configure_app_logger()
 def get_logger() -> logging.Logger:
     """FastAPI dependency returning the shared application logger."""
     return _app_logger
+
+
+LoggerDep = Annotated[logging.Logger, Depends(get_logger)]

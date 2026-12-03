@@ -1,13 +1,9 @@
-import logging
-
-import psycopg
 from fastapi import APIRouter, HTTPException, Depends, Path, Query
 from database import get_db
 from features.products.repository_reads import ReadProductOperation
 
 
 customer_router = APIRouter()
-logger = logging.getLogger(__name__)
 
 
 # ============================================================================= #
@@ -44,14 +40,7 @@ def get_product_details(
     product_id: int = Path(gt=0),
     conn=Depends(get_db),
 ):
-    try:
-        product = ReadProductOperation(conn).get_product(product_id, is_customer_query=True)
-    except psycopg.Error:
-        logger.exception("get_product_details failed")
-        raise HTTPException(
-            status_code=500,
-            detail="Could not fetch product details.",
-        )
+    product = ReadProductOperation(conn).get_product(product_id, is_customer_query=True)
 
     if product is None:
         raise HTTPException(status_code=404, detail="Product not found.")
