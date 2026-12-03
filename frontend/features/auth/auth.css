@@ -336,7 +336,10 @@
 
 /* ==================== OTP VERIFICATION STEP ==================== */
 #register-form[hidden],
-#otp-form[hidden] {
+#otp-form[hidden],
+#forgot-email-form[hidden],
+#forgot-otp-form[hidden],
+#reset-password-form[hidden] {
   display: none;
 }
 
@@ -357,14 +360,16 @@
   word-break: break-word;
 }
 
-#otp-code {
+#otp-code,
+#forgot-otp-code {
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
   font-size: 1.15rem;
   font-weight: var(--font-weight-semibold, 600);
   letter-spacing: 0.3em;
 }
 
-#otp-code::placeholder {
+#otp-code::placeholder,
+#forgot-otp-code::placeholder {
   font-family: var(--font-family-base);
   font-size: 0.95rem;
   font-weight: 400;
