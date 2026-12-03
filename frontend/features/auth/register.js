@@ -3,7 +3,7 @@
  * Handles 2-step user registration with email OTP verification,
  * form validation, password confirmation, and feedback via shared utils.
  */
-import { clearMessage, getErrorMessage, showMessage } from "../../shared/utils.js";
+import { clearMessage, getErrorMessage, initPasswordToggles, showMessage } from "../../shared/utils.js";
 
 const registerForm = document.getElementById("register-form");
 const registerMessage = document.getElementById("register-message");
@@ -356,6 +356,7 @@ function handleEditDetails() {
 }
 
 // Attach event listeners
+initPasswordToggles();
 if (passwordInput && confirmPasswordInput) {
   passwordInput.addEventListener("input", validatePasswordConfirmation);
   confirmPasswordInput.addEventListener("input", validatePasswordConfirmation);

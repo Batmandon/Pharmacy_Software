@@ -183,6 +183,35 @@ export function confirmAction({ title, text, confirmLabel = "Confirm" }) {
   });
 }
 
+export function togglePasswordVisibility(button) {
+  if (!button) return;
+  const targetId = button.dataset.target;
+  const input = targetId ? document.getElementById(targetId) : null;
+  if (!input) return;
+
+  const shouldShow = input.type === "password";
+  input.type = shouldShow ? "text" : "password";
+  button.setAttribute("aria-label", shouldShow ? "Hide password" : "Show password");
+  button.setAttribute("aria-pressed", String(shouldShow));
+
+  const icon = button.querySelector("i");
+  if (icon) {
+    icon.classList.toggle("fa-eye", !shouldShow);
+    icon.classList.toggle("fa-eye-slash", shouldShow);
+  }
+}
+
+export function initPasswordToggles(root = document) {
+  const buttons = root.querySelectorAll(".toggle-password[data-target]");
+  for (const button of buttons) {
+    if (button.dataset.toggleBound === "true") continue;
+    button.dataset.toggleBound = "true";
+    button.addEventListener("click", function handleToggleClick() {
+      togglePasswordVisibility(button);
+    });
+  }
+}
+
 // Global browser window attachment
 if (typeof window !== "undefined") {
   window.AppUtils = {
@@ -203,6 +232,8 @@ if (typeof window !== "undefined") {
     clearMessage,
     showToast,
     confirmAction,
+    togglePasswordVisibility,
+    initPasswordToggles,
   };
 
   for (const [key, fn] of Object.entries(window.AppUtils)) {

@@ -3,7 +3,7 @@
  * Handles 3-step password reset: email OTP request, OTP verification,
  * and new password submission via shared utils.
  */
-import { clearMessage, getErrorMessage, showMessage } from "../../shared/utils.js";
+import { clearMessage, getErrorMessage, initPasswordToggles, showMessage } from "../../shared/utils.js";
 
 const forgotEmailForm = document.getElementById("forgot-email-form");
 const forgotEmailInput = document.getElementById("forgot-email");
@@ -430,6 +430,7 @@ async function handlePasswordResetSubmit(event) {
 }
 
 // Attach event listeners
+initPasswordToggles();
 if (newPasswordInput && confirmNewPasswordInput) {
   newPasswordInput.addEventListener("input", validatePasswordConfirmation);
   confirmNewPasswordInput.addEventListener("input", validatePasswordConfirmation);

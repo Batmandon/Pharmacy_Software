@@ -3,7 +3,7 @@
  * Handles user login, session refresh check, role-based redirects,
  * and error messages via shared utils.
  */
-import { showMessage, getErrorMessage } from "../../shared/utils.js";
+import { showMessage, getErrorMessage, initPasswordToggles } from "../../shared/utils.js";
 
 const form = document.getElementById("login-form");
 const message = document.getElementById("login-message");
@@ -100,6 +100,7 @@ async function handleLoginSubmit(event) {
 }
 
 // Initialize listeners
+initPasswordToggles();
 if (form) {
   refreshSession();
   form.addEventListener("submit", handleLoginSubmit);
