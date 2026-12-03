@@ -1,7 +1,4 @@
-import logging
 from typing import Annotated
-
-import psycopg
 from fastapi import APIRouter, Body, Depends, HTTPException, Request, Response
 
 from database import get_db
@@ -17,8 +14,7 @@ from features.auth.auth_repo import (
     update_profile,
     verify_signup_otp_and_create_account,
 )
-from features.auth.rate_limiter import limiter
-from shared.logger import get_logger
+from shared.rate_limiter import rate_limit_dependency
 
 router = APIRouter(prefix="/auth_routes", tags=["authentication"])
 
@@ -31,41 +27,21 @@ def register_user(user: RegisterAccount, conn=Depends(get_db)):
     return result
 
 
-@router.post("/register/send-otp")
-@limiter.limit("5/minute")
-def send_signup_otp(
-    request: Request,
-    user: RegisterAccount,
-    logger: Annotated[logging.Logger, Depends(get_logger)],
-    conn=Depends(get_db),
-):
-    try:
-        result = request_signup_otp(user, conn)
-    except psycopg.Error:
-        logger.exception("request_signup_otp failed")
-        raise HTTPException(status_code=500, detail="Could not send verification code.")
+@router.post("/register/send-otp",dependencies=[Depends(rate_limit_dependency("5/minute", "send_otp"))],)
+def send_signup_otp(user: RegisterAccount, conn=Depends(get_db)):
+    result = request_signup_otp(user, conn)
     if "error" in result:
         raise HTTPException(status_code=result["status_code"], detail=result["error"])
     return result
 
 
-@router.post("/register/verify-otp")
-@limiter.limit("10/minute")
+@router.post("/register/verify-otp",dependencies=[Depends(rate_limit_dependency("10/minute", "verify_otp"))],)
 def verify_signup_otp(
-    request: Request,
     user: RegisterAccount,
     otp: Annotated[str, Body(embed=True, min_length=6, max_length=6, pattern=r"^\d{6}$")],
-    logger: Annotated[logging.Logger, Depends(get_logger)],
     conn=Depends(get_db),
 ):
-    try:
-        result = verify_signup_otp_and_create_account(user, otp, conn)
-    except psycopg.Error:
-        logger.exception("verify_signup_otp_and_create_account failed")
-        raise HTTPException(
-            status_code=500,
-            detail="Could not verify code and create account.",
-        )
+    result = verify_signup_otp_and_create_account(user, otp, conn)
     if "error" in result:
         raise HTTPException(status_code=result["status_code"], detail=result["error"])
     return result
@@ -81,14 +57,9 @@ def login_user(userlogin: LoginCredentials, response: Response, conn=Depends(get
 def refresh_user_token(
     request: Request,
     response: Response,
-    logger: Annotated[logging.Logger, Depends(get_logger)],
     conn=Depends(get_db),
 ):
-    try:
-        return refresh_access_token(request, response, conn)
-    except psycopg.Error:
-        logger.exception("refresh_access_token failed")
-        raise HTTPException(status_code=500, detail="Could not refresh session.")
+    return refresh_access_token(request, response, conn)
 
 # Profile routes. Validation done here:
 #   - get_current_user: no cookie / bad or expired token -> 401
@@ -98,15 +69,10 @@ def refresh_user_token(
 #   - database errors -> 500 (details only in the log)
 @router.get("/profile")
 def read_profile(
-    logger: Annotated[logging.Logger, Depends(get_logger)],
     user=Depends(get_current_user),
     conn=Depends(get_db),
 ):
-    try:
-        result = get_profile(user["sub"], conn)
-    except psycopg.Error:
-        logger.exception("get_profile failed")
-        raise HTTPException(status_code=500, detail="Could not fetch profile.")
+    result = get_profile(user["sub"], conn)
     if "error" in result:
         raise HTTPException(status_code=result["status_code"], detail=result["error"])
     return result
@@ -114,15 +80,10 @@ def read_profile(
 @router.put("/profile")
 def edit_profile(
     profile: UpdateProfile,
-    logger: Annotated[logging.Logger, Depends(get_logger)],
     user=Depends(get_current_user),
     conn=Depends(get_db),
 ):
-    try:
-        result = update_profile(user["sub"], profile, conn)
-    except psycopg.Error:
-        logger.exception("update_profile failed")
-        raise HTTPException(status_code=500, detail="Could not update profile.")
+    result = update_profile(user["sub"], profile, conn)
     if "error" in result:
         raise HTTPException(status_code=result["status_code"], detail=result["error"])
     return {"message": "Profile updated successfully", "profile": result}

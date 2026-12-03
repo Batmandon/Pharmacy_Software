@@ -8,6 +8,7 @@ BACKEND_DIR = Path(__file__).resolve().parent
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+import psycopg
 from fastapi import Depends, FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
@@ -16,7 +17,8 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from features.products.routes import products_feature_router
 from features.auth.auth_routes import router as auth_router
-from features.auth.rate_limiter import limiter
+from shared.logger import get_logger
+from shared.rate_limiter import limiter, rate_limit_dependency
 from features.address.address_router import router as address_router
 from features.orders.order_router import router as order_router, admin_router as admin_order_router
 from features.orders.prescription_router import router as prescription_router
@@ -34,11 +36,15 @@ async def lifespan(app: FastAPI):
     finally:
         pool.close()
 
-app = FastAPI(lifespan=lifespan)
+# ~~~~~~~~~~~~~~~~~~~~~ App initialization and rate limiting configuration ~~~~~~~~~~~~~~~~~~~~~~~~~
+
+app_logger = get_logger()
+
+app = FastAPI(lifespan=lifespan, dependencies=[Depends(rate_limit_dependency("60/minute"))])
 
 async def validation_exception_handler(request: Request, exc: RequestValidationError):
     errors = exc.errors()
-    print(f"Validation error on {request.method} {request.url.path}: {errors}", flush=True)
+    app_logger.warning("Validation error on %s %s: %s", request.method, request.url.path, errors)
     first_error = errors[0] if errors else {}
     loc = " -> ".join(str(l) for l in first_error.get("loc", []))
     msg = first_error.get("msg", "Validation error")
@@ -51,13 +57,25 @@ app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_exception_handler(RequestValidationError, validation_exception_handler)
 
+
+@app.exception_handler(psycopg.Error)
+async def database_exception_handler(request: Request, exc: psycopg.Error):
+    app_logger.exception("Database error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "A database error occurred. Please try again."},
+    )
+
+
 @app.middleware("http")
 async def log_time(request: Request, call_next):
     start = time.perf_counter()
     response = await call_next(request)
     ms = (time.perf_counter() - start) * 1000
-    print(f"{request.method} {request.url.path} took {ms:.0f} ms", flush=True)
+    app_logger.info("%s %s -> %s (%.0f ms)", request.method, request.url.path, response.status_code, ms)
     return response
+
+# ~~~~~~~~~~~~~~~~~~~~~ CORS configuration and route inclusion ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 app.add_middleware(
     CORSMiddleware,
