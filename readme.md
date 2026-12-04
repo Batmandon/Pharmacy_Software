@@ -10,7 +10,10 @@ dashboard backed by a FastAPI API and PostgreSQL database.
 - Added QR/Barcode scanner (`@zxing/browser`) on the Add Product form (camera + image upload) to auto-fill medicine and batch details.
 
 ## Features
-
+- Authentication
+- Authorization(Role - based)
+- Email Verification
+- Users can reset their Passwords when they forget.
 - Browse and search the medicine catalog, including product details and prices.
 - Register and log in as a customer; authenticated sessions use HTTP-only
   access and refresh cookies.
@@ -18,7 +21,6 @@ dashboard backed by a FastAPI API and PostgreSQL database.
 - Manage products, batches, suppliers, categories, brands, and manufacturers.
 - Review low-stock, expiring, and expired inventory from the admin dashboard.
 - Manage customer orders and their statuses.
-- Upload and review prescriptions.
 
 ## Project structure
 
@@ -152,10 +154,4 @@ Open `http://localhost:5500`. The local API URL is configured in
   reviewing its effects.
 - Configure persistent, access-controlled storage for prescription uploads
   when deploying; local upload files are not tracked by Git.
-
-
-## New Features added 
-
-- While adding medicines our software will show you suggestions for matching medicines. This will avoid burden for you typing manually whole thing.
-- Added Qr code scanner this is for same reason of avoiding burden from you to add medicines manually.
   
