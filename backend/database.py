@@ -175,9 +175,48 @@ def init_db():
         UNIQUE (user_id, product_id)
     );
 
+    CREATE TABLE IF NOT EXISTS prescriptions (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        user_id BIGINT NOT NULL REFERENCES users(id),
+        file_path TEXT NOT NULL,
+        patient_name TEXT,
+        contact_number TEXT,
+        notes TEXT,
+        pharmacist_note TEXT,
+        status TEXT NOT NULL DEFAULT 'pending'
+            CHECK (status IN (
+                'pending', 'awaiting_customer_confirmation', 'approved', 'rejected'
+            )),
+        reviewed_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
+        reviewed_at TIMESTAMPTZ,
+        reject_reason TEXT,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    );
+
+    ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS patient_name TEXT;
+    ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS contact_number TEXT;
+    ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS notes TEXT;
+    ALTER TABLE prescriptions ADD COLUMN IF NOT EXISTS pharmacist_note TEXT;
+    ALTER TABLE prescriptions DROP CONSTRAINT IF EXISTS prescriptions_status_check;
+    ALTER TABLE prescriptions ADD CONSTRAINT prescriptions_status_check
+        CHECK (status IN (
+            'pending', 'awaiting_customer_confirmation', 'approved', 'rejected'
+        ));
+
+    CREATE TABLE IF NOT EXISTS prescription_items (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        prescription_id BIGINT NOT NULL REFERENCES prescriptions(id) ON DELETE CASCADE,
+        product_id BIGINT NOT NULL REFERENCES products(id),
+        quantity INT NOT NULL CHECK (quantity > 0),
+        UNIQUE (prescription_id, product_id)
+    );
+
     CREATE TABLE IF NOT EXISTS orders (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
         user_id BIGINT NOT NULL REFERENCES users(id),
+        prescription_id BIGINT REFERENCES prescriptions(id),
+        delivery_preference TEXT NOT NULL DEFAULT 'home'
+            CHECK (delivery_preference IN ('home', 'pickup')),
         status TEXT NOT NULL DEFAULT 'pending'
             CHECK (status IN (
                 'pending', 'confirmed', 'processing', 'shipped',
@@ -188,6 +227,12 @@ def init_db():
         payment_method TEXT NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+
+    ALTER TABLE orders
+        ADD COLUMN IF NOT EXISTS prescription_id BIGINT REFERENCES prescriptions(id);
+    ALTER TABLE orders
+        ADD COLUMN IF NOT EXISTS delivery_preference TEXT NOT NULL DEFAULT 'home'
+            CHECK (delivery_preference IN ('home', 'pickup'));
 
     CREATE TABLE IF NOT EXISTS order_items (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -207,18 +252,6 @@ def init_db():
     ALTER TABLE order_items
         ADD COLUMN IF NOT EXISTS discount_percent NUMERIC(5, 2) NOT NULL DEFAULT 0
             CHECK (discount_percent BETWEEN 0 AND 100);
-
-    CREATE TABLE IF NOT EXISTS prescriptions (
-        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-        user_id BIGINT NOT NULL REFERENCES users(id),
-        file_path TEXT NOT NULL,
-        status TEXT NOT NULL DEFAULT 'pending'
-            CHECK (status IN ('pending', 'approved', 'rejected')),
-        reviewed_by BIGINT REFERENCES users(id) ON DELETE SET NULL,
-        reviewed_at TIMESTAMPTZ,
-        reject_reason TEXT,
-        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-    );
 
     CREATE TABLE IF NOT EXISTS public.medicine_catalog (
         id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
