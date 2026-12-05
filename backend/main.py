@@ -21,7 +21,10 @@ from shared.logger import get_logger
 from shared.rate_limiter import limiter, rate_limit_dependency
 from features.address.address_router import router as address_router
 from features.orders.order_router import router as order_router, admin_router as admin_order_router
-from features.orders.prescription_router import router as prescription_router
+from features.orders.prescription_router import (
+    admin_router as admin_prescription_router,
+    router as prescription_router,
+)
 from config import FRONTEND_ORIGINS
 from database import init_db, pool
 
@@ -117,5 +120,10 @@ app.include_router(
 
 app.include_router(
     prescription_router,
+    prefix="/api",
+)
+
+app.include_router(
+    admin_prescription_router,
     prefix="/api",
 )

@@ -1,7 +1,10 @@
-from features.auth.auth_repo import get_user
 from decimal import Decimal, ROUND_HALF_UP
-from shared.pricing import selling_price
+
+from psycopg.types.json import Jsonb
+
+from features.auth.auth_repo import get_user
 from features.products.repository_reads import strength_label
+from shared.pricing import selling_price
 
 # Schedules that need a prescription. Orders with these are blocked until the
 # prescription flow is built.
@@ -50,6 +53,10 @@ class PrescriptionRequired(OrderError):
     def __init__(self, product_name: str):
         super().__init__(product_name)
         self.product_name = product_name
+
+
+class InvalidPrescription(OrderError):
+    pass
 
 
 class OrderRepository:
@@ -214,38 +221,159 @@ class OrderRepository:
 
         return {"items": items, "total": total}
 
-    def place_order(
-        self,
-        user_id: int,
-        address_id: int | None,
+    def _resolve_order_address(self, cur, user_id: int, delivery_preference: str, address_id: int | None,) -> dict:
+        if delivery_preference == "pickup":
+            return {"type": "pickup"}
+
+        if address_id is None:
+            raise AddressNotFound()
+        cur.execute(
+            """
+            SELECT line, city, pincode, phone
+            FROM addresses
+            WHERE id = %s AND user_id = %s
+            """,
+            (address_id, user_id),
+        )
+        addr = cur.fetchone()
+        if addr is None:
+            raise AddressNotFound()
+        return dict(addr)
+
+    def create_order_from_items(self,cur, *, user_id: int, items: list[dict], address_id: int | None,
         payment_method: str,
+        delivery_preference: str,
+        prescription_id: int | None = None,
+        allow_rx: bool = False,
     ) -> dict:
+        """Pick FEFO batches with row locks, create the order + items, and deduct stock."""
+        address_snapshot = self._resolve_order_address(
+            cur, user_id, delivery_preference, address_id
+        )
+
+        lines = []  # (product_id, batch_id, quantity, unit_price, mrp, discount_percent)
+        total = Decimal("0")
+
+        for item in items:
+            if not item["is_active"]:
+                raise OutOfStock(item["name"])
+            if not allow_rx and item["schedule"] in RX_SCHEDULES:
+                raise PrescriptionRequired(item["name"])
+
+            needed = item["quantity"]
+            cur.execute(
+                """
+                SELECT id, quantity, mrp, discount_percent
+                FROM batches
+                WHERE product_id = %s
+                  AND quantity > 0
+                  AND expiry_date >= CURRENT_DATE
+                ORDER BY expiry_date, id
+                FOR UPDATE
+                """,
+                (item["product_id"],),
+            )
+            for batch in cur.fetchall():
+                if batch["mrp"] is None:
+                    raise MissingBatchPrice(item["name"])
+                sp = selling_price(batch["mrp"], batch["discount_percent"])
+                take = min(needed, batch["quantity"])
+                lines.append(
+                    (
+                        item["product_id"],
+                        batch["id"],
+                        take,
+                        sp,
+                        batch["mrp"],
+                        batch["discount_percent"],
+                    )
+                )
+                total += sp * take
+                needed -= take
+                if needed == 0:
+                    break
+
+            if needed > 0:
+                raise OutOfStock(item["name"])
+
+        if delivery_preference == "home":
+            total += Decimal("30.00")
+
+        cur.execute(
+            """
+            INSERT INTO orders (
+                user_id, status, address, total, payment_method,
+                delivery_preference, prescription_id
+            )
+            VALUES (%s, 'pending', %s, %s, %s, %s, %s)
+            RETURNING id
+            """,
+            (
+                user_id,
+                Jsonb(address_snapshot),
+                total,
+                payment_method,
+                delivery_preference,
+                prescription_id,
+            ),
+        )
+        order_id = cur.fetchone()["id"]
+
+        cur.executemany(
+            """
+            INSERT INTO order_items (
+                order_id, product_id, batch_id, quantity, unit_price,
+                mrp, discount_percent
+            )
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """,
+            [
+                (order_id, product_id, batch_id, quantity, price, mrp, discount)
+                for (
+                    product_id,
+                    batch_id,
+                    quantity,
+                    price,
+                    mrp,
+                    discount,
+                ) in lines
+            ],
+        )
+
+        cur.executemany(
+            "UPDATE batches SET quantity = quantity - %s WHERE id = %s",
+            [(quantity, batch_id) for _, batch_id, quantity, _, _, _ in lines],
+        )
+
+        return {"order_id": order_id, "total": total}
+
+    def place_order(self,user_id: int,address_id: int | None,payment_method: str,
+        delivery_preference: str | None = None,
+        prescription_id: int | None = None,
+    ) -> dict:
+        effective_preference = delivery_preference or (
+            "pickup" if payment_method == "pickup" else "home"
+        )
+
         # Everything below is one transaction: if anything raises, nothing is saved.
         with self.conn.transaction():
             with self.conn.cursor() as cur:
-                if payment_method == "pickup":
-                    addr = {
-                        "line": "Shama Medical Store, Behjam",
-                        "city": "Lakhimpur-kheri",
-                        "pincode": "",
-                        "phone": "",
-                    }
-                else:
-                    if address_id is None:
-                        raise AddressNotFound()
+                allow_rx = False
+                if prescription_id is not None:
                     cur.execute(
                         """
-                        SELECT line, city, pincode, phone
-                        FROM addresses
+                        SELECT status
+                        FROM prescriptions
                         WHERE id = %s AND user_id = %s
                         """,
-                        (address_id, user_id),
+                        (prescription_id, user_id),
                     )
-                    addr = cur.fetchone()
-                    if addr is None:
-                        raise AddressNotFound()
+                    prescription = cur.fetchone()
+                    if prescription is None or prescription["status"] != "approved":
+                        raise InvalidPrescription()
+                    allow_rx = True
 
-                # 2. Read the cart (ORDER BY product_id keeps lock order consistent)
+                # Read the cart (ORDER BY product_id keeps lock order consistent)
                 cur.execute(
                     """
                     SELECT c.product_id, c.quantity, p.name, p.schedule, p.is_active
@@ -260,120 +388,20 @@ class OrderRepository:
                 if not cart:
                     raise EmptyCart()
 
-                # 3. Pick batches (earliest expiry first) and lock them
-                lines = []  # (product_id, batch_id, quantity, unit_price)
-                total = Decimal("0")
-
-                for item in cart:
-                    if not item["is_active"]:
-                        raise OutOfStock(item["name"])
-                    if item["schedule"] in RX_SCHEDULES:
-                        raise PrescriptionRequired(item["name"])
-
-                    needed = item["quantity"]
-                    cur.execute(
-                        """
-                        SELECT id, quantity, mrp, discount_percent
-                        FROM batches
-                        WHERE product_id = %s
-                          AND quantity > 0
-                          AND expiry_date >= CURRENT_DATE
-                        ORDER BY expiry_date, id
-                        FOR UPDATE
-                        """,
-                        (item["product_id"],),
-                    )
-                    for batch in cur.fetchall():
-                        if batch["mrp"] is None:
-                            raise MissingBatchPrice(item["name"])
-                        sp = selling_price(batch["mrp"], batch["discount_percent"])
-                        take = min(needed, batch["quantity"])
-                        lines.append(
-                            (
-                                item["product_id"],
-                                batch["id"],
-                                take,
-                                sp,
-                                batch["mrp"],
-                                batch["discount_percent"],
-                            )
-                        )
-                        total += sp * take
-                        needed -= take
-                        if needed == 0:
-                            break
-
-                    if needed > 0:
-                        raise OutOfStock(item["name"])
-
-                if payment_method == "cod":
-                    total += Decimal("30.00")
-
-                # 4. Insert the order (address copied as a snapshot)
-                cur.execute(
-                    """
-                    INSERT INTO orders (user_id, status, address, total, payment_method)
-                    VALUES (
-                        %s,
-                        'pending',
-                        jsonb_build_object(
-                            'line', %s::text,
-                            'city', %s::text,
-                            'pincode', %s::text,
-                            'phone', %s::text
-                        ),
-                        %s,
-                        %s
-                    )
-                    RETURNING id
-                    """,
-                    (
-                        user_id,
-                        addr["line"],
-                        addr["city"],
-                        addr["pincode"],
-                        addr["phone"],
-                        total,
-                        payment_method,
-                    ),
-                )
-                order_id = cur.fetchone()["id"]
-
-                # 5. Insert order_items with the price frozen at order time
-                cur.executemany(
-                    """
-                    INSERT INTO order_items (
-                        order_id, product_id, batch_id, quantity, unit_price,
-                        mrp, discount_percent
-                    )
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    """,
-                    [
-                        (order_id, product_id, batch_id, quantity, price, mrp, discount)
-                        for (
-                            product_id,
-                            batch_id,
-                            quantity,
-                            price,
-                            mrp,
-                            discount,
-                        ) in lines
-                    ],
+                result = self.create_order_from_items(
+                    cur,
+                    user_id=user_id,
+                    items=cart,
+                    address_id=address_id,
+                    payment_method=payment_method,
+                    delivery_preference=effective_preference,
+                    prescription_id=prescription_id,
+                    allow_rx=allow_rx,
                 )
 
-                # 6. Deduct stock from the locked batches
-                cur.executemany(
-                    "UPDATE batches SET quantity = quantity - %s WHERE id = %s",
-                    [
-                        (quantity, batch_id)
-                        for _, batch_id, quantity, _, _, _ in lines
-                    ],
-                )
-
-                # 7. Empty the cart
                 cur.execute("DELETE FROM cart_items WHERE user_id = %s", (user_id,))
 
-        return {"order_id": order_id, "total": total}
+        return result
 
     def list_orders(self, user_id: int, page: int = 1, page_size: int = 20) -> dict:
         offset = (page - 1) * page_size

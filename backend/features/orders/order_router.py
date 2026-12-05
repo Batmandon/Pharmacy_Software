@@ -5,6 +5,7 @@ from features.products.repository_reads import ReadProductOperation
 from features.orders.order_repo import (
     AddressNotFound,
     EmptyCart,
+    InvalidPrescription,
     MissingBatchPrice,
     OrderRepository,
     OutOfStock,
@@ -98,11 +99,7 @@ def get_cart_items(
 
 
 @router.post("", status_code=201)
-def place_order(
-    order: PlaceOrder,
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
-):
+def place_order(order: PlaceOrder,user=Depends(get_current_user),conn=Depends(get_db),):
     repository = OrderRepository(conn)
     user_id = repository.get_user_id(user["sub"])
     if user_id is None:
@@ -113,6 +110,8 @@ def place_order(
             user_id=user_id,
             address_id=order.address_id,
             payment_method=order.payment_method.value,
+            delivery_preference=order.delivery_preference,
+            prescription_id=order.prescription_id,
         )
     except AddressNotFound:
         raise HTTPException(status_code=404, detail="Address not found")
@@ -124,6 +123,8 @@ def place_order(
         raise HTTPException(status_code=409, detail=f"Batch price is not set for {e.product_name}")
     except PrescriptionRequired as e:
         raise HTTPException(status_code=400, detail=f"Prescription required for {e.product_name}")
+    except InvalidPrescription:
+        raise HTTPException(status_code=400, detail="Prescription does not exist or is not approved",)
 
 
 @router.get("")
