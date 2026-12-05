@@ -226,8 +226,10 @@ async function handlePlaceOrderSubmit(event) {
   const button = event.currentTarget;
   if (!button || button.disabled || orderInProgress) return;
 
+  const selectedPayment = document.querySelector('input[name="pm"]:checked')?.value || "cod";
   const payload = {
-    payment_method: selectedFulfillment === "pickup" ? "pickup" : "cod",
+    delivery_preference: selectedFulfillment === "pickup" ? "pickup" : "home",
+    payment_method: selectedPayment,
   };
 
   if (selectedFulfillment === "delivery") {

@@ -6,17 +6,20 @@ import { isAlertsStale, setAlertsStale } from "./api.js";
 import { initAdminProfile, initAdminLogout, loadDashboardStats } from "./profile.js";
 import { initOrders, loadOrders, loadRecentOrders } from "./orders.js";
 import { initProducts, loadProducts, loadAlerts } from "./products.js";
+import { initPrescriptions, loadPrescriptions } from "./prescriptions.js";
 
-const VIEWS = ["overview", "orders", "products"];
+const VIEWS = ["overview", "orders", "products", "prescriptions"];
 const VIEW_TITLES = {
   overview: "Overview",
   orders: "Orders",
   products: "Products",
+  prescriptions: "Prescriptions",
 };
 
 const viewLoaded = {
   orders: false,
   products: false,
+  prescriptions: false,
 };
 
 /**
@@ -64,6 +67,10 @@ export function showView(viewName, options = {}) {
   if (targetView === "products" && !viewLoaded.products) {
     viewLoaded.products = true;
     loadProducts();
+  }
+  if (targetView === "prescriptions" && !viewLoaded.prescriptions) {
+    viewLoaded.prescriptions = true;
+    loadPrescriptions();
   }
 }
 
@@ -182,6 +189,7 @@ export async function initDashboard() {
   initAdminLogout();
   initProducts();
   initOrders();
+  initPrescriptions();
 
   const profile = await initAdminProfile();
   if (!profile) {

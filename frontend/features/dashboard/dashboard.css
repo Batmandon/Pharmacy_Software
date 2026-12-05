@@ -787,3 +787,120 @@ legend {
     min-width: 560px;
   }
 }
+
+/* ==================== PRESCRIPTION REVIEW DIALOG ==================== */
+#rx-review-dialog {
+  width: min(960px, 95vw);
+}
+
+.rx-review-layout {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.rx-review-img-wrap {
+  border: 1px solid var(--color-border, #dde5ec);
+  border-radius: var(--radius-md, 0.5rem);
+  background: var(--color-bg, #f6f9fb);
+  overflow: hidden;
+  max-height: 360px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.rx-review-img-wrap img {
+  width: 100%;
+  max-height: 360px;
+  object-fit: contain;
+  display: block;
+}
+
+.rx-detail-full {
+  grid-column: 1 / -1;
+}
+
+.rx-selected-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px solid var(--color-border, #dde5ec);
+  border-radius: var(--radius-md, 0.5rem);
+  padding: 10px;
+  background: var(--color-bg, #f6f9fb);
+  min-height: 54px;
+}
+
+.rx-selected-empty {
+  font-size: 0.85rem;
+  color: var(--color-text-muted, #64748b);
+  margin: 0;
+}
+
+.rx-selected-row {
+  display: grid;
+  grid-template-columns: 1fr 78px 80px 32px;
+  gap: 8px;
+  align-items: center;
+  background: var(--color-surface, #ffffff);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 0.375rem);
+  border: 1px solid var(--color-border, #dde5ec);
+}
+
+.rx-selected-name {
+  font-size: 0.85rem;
+  font-weight: var(--font-weight-medium, 500);
+  color: var(--color-secondary, #0f1b2d);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.rx-selected-price {
+  font-size: 0.82rem;
+  color: var(--color-text-muted, #64748b);
+  text-align: right;
+}
+
+.rx-review-total {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-top: 8px;
+  font-size: 0.92rem;
+  color: var(--color-secondary, #0f1b2d);
+}
+
+.status-pending {
+  background: #fef3c7;
+  color: #b45309;
+}
+
+.status-awaiting_customer_confirmation {
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.status-approved {
+  background: #dcfce7;
+  color: #15803d;
+}
+
+.status-rejected {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+
+.status-ordered {
+  background: var(--color-primary-soft, #e6faf8);
+  color: var(--color-primary-dark, #0b7c72);
+}
+
+@media (max-width: 780px) {
+  .rx-review-layout {
+    grid-template-columns: 1fr;
+  }
+}

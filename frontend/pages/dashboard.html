@@ -31,6 +31,9 @@
         <button type="button" class="nav-item" data-view="products">
           <i class="fa-solid fa-pills" aria-hidden="true"></i><span>Products</span>
         </button>
+        <button type="button" class="nav-item" data-view="prescriptions">
+          <i class="fa-solid fa-file-prescription" aria-hidden="true"></i><span>Prescriptions</span>
+        </button>
       </nav>
 
       <div class="nav-bottom">
@@ -250,6 +253,43 @@
             <span class="muted" id="order-page-info"></span>
             <button type="button" class="btn btn-ghost btn-sm" id="order-next">Next</button>
           </div>
+        </section>
+
+      </section>
+
+      <!-- ===== PRESCRIPTIONS ===== -->
+      <section id="view-prescriptions" hidden>
+
+        <div class="toolbar">
+          <select id="rx-status-filter" class="input select" aria-label="Filter prescriptions by status">
+            <option value="">All prescriptions</option>
+            <option value="pending">Pending Review</option>
+            <option value="awaiting_customer_confirmation">Confirmation Needed</option>
+            <option value="approved">Approved</option>
+            <option value="rejected">Rejected</option>
+          </select>
+          <button type="button" class="btn btn-ghost" id="rx-admin-refresh">
+            <i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Refresh
+          </button>
+        </div>
+
+        <section class="card">
+          <div class="table-wrap">
+            <table class="table">
+              <thead>
+                <tr>
+                  <th scope="col">ID</th>
+                  <th scope="col">Patient</th>
+                  <th scope="col">Contact</th>
+                  <th scope="col">Submitted</th>
+                  <th scope="col">Status</th>
+                  <th scope="col"><span class="sr-only">Action</span></th>
+                </tr>
+              </thead>
+              <tbody id="rx-table-body"></tbody>
+            </table>
+          </div>
+          <p class="empty" id="rx-empty" hidden>No prescriptions found.</p>
         </section>
 
       </section>
@@ -643,6 +683,72 @@
       </div>
       <p class="empty" id="od-loading">Loading...</p>
     </div>
+  </dialog>
+
+  <!-- ===== Prescription review dialog ===== -->
+  <dialog id="rx-review-dialog" class="dialog dialog-wide" aria-labelledby="rx-dialog-title">
+    <form id="rx-review-form" class="dialog-body" novalidate>
+      <div class="dialog-head">
+        <h3 id="rx-dialog-title">Review Prescription</h3>
+        <button type="button" class="icon-btn" data-close aria-label="Close"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
+      </div>
+      <div id="rx-review-message" class="form-message" role="alert"></div>
+
+      <div class="rx-review-layout">
+        <div class="rx-review-media">
+          <div class="rx-review-img-wrap">
+            <img id="rx-review-image" alt="Uploaded prescription">
+          </div>
+          <dl class="detail-grid">
+            <div><dt>Patient</dt><dd id="rx-review-patient"></dd></div>
+            <div><dt>Contact</dt><dd id="rx-review-contact"></dd></div>
+            <div class="rx-detail-full"><dt>Customer Notes</dt><dd id="rx-review-notes"></dd></div>
+          </dl>
+        </div>
+
+        <div class="rx-review-controls">
+          <div class="field autocomplete-field">
+            <label for="rx-med-search">Add Medicines</label>
+            <input type="search" id="rx-med-search" class="input" placeholder="Search medicine by name..." autocomplete="off">
+            <div id="rx-med-results" class="catalog-suggestions" hidden></div>
+          </div>
+
+          <div class="field">
+            <label>Selected Medicines</label>
+            <div id="rx-selected-items" class="rx-selected-list"></div>
+            <div class="rx-review-total">
+              <span>Quoted Total:</span>
+              <strong id="rx-review-total">Rs. 0.00</strong>
+            </div>
+          </div>
+
+          <div class="field">
+            <label for="rx-review-status">Decision</label>
+            <select id="rx-review-status" class="input" required>
+              <option value="approved">Approved</option>
+              <option value="awaiting_customer_confirmation">Confirmation Needed</option>
+              <option value="rejected">Rejected</option>
+            </select>
+            <small class="muted">Tip: Reject if doctor details are missing or unreadable.</small>
+          </div>
+
+          <div class="field" id="rx-pharmacist-note-field">
+            <label for="rx-pharmacist-note">Pharmacist Note <span id="rx-pharmacist-note-opt" class="opt">(optional)</span></label>
+            <textarea id="rx-pharmacist-note" class="input" rows="2" maxlength="500" placeholder="Dosage instructions or substitute note for customer"></textarea>
+          </div>
+
+          <div class="field" id="rx-reject-reason-field" hidden>
+            <label for="rx-reject-reason">Rejection Reason</label>
+            <textarea id="rx-reject-reason" class="input" rows="2" maxlength="500" placeholder="e.g., Doctor signature/details missing or image unreadable"></textarea>
+          </div>
+
+          <div class="dialog-actions">
+            <button type="button" class="btn btn-ghost" data-close>Cancel</button>
+            <button type="submit" class="btn btn-primary" id="rx-review-submit">Submit Review</button>
+          </div>
+        </div>
+      </div>
+    </form>
   </dialog>
 
   <!-- ===== Confirm dialog (delete, logout) ===== -->
