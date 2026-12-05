@@ -17,25 +17,21 @@
 <body>
     <div id="navbar-placeholder"></div>
 
-
     <main>
         <!-- Upload Prescription Header Banner -->
         <section class="rx-header-banner">
             <div class="rx-header-container">
-                <!-- Main Title -->
                 <h1 class="rx-main-heading">Upload Your Prescription</h1>
 
-                <!-- Subtitle Paragraph -->
                 <p class="rx-subtext">
-                    Quickly get your medicines by uploading a photo or scan of your doctor's prescription.
+                    Quickly get your medicines by uploading a clear photo of your doctor's prescription.
                 </p>
 
-                <!-- 3 Steps Process Bar -->
                 <div class="rx-steps-bar">
                     <span class="rx-step active-step">1. Upload Prescription</span>
-                    <i class="fa-solid fa-arrow-right rx-step-arrow"></i>
+                    <i class="fa-solid fa-arrow-right rx-step-arrow" aria-hidden="true"></i>
                     <span class="rx-step">2. Pharmacist Reviews</span>
-                    <i class="fa-solid fa-arrow-right rx-step-arrow"></i>
+                    <i class="fa-solid fa-arrow-right rx-step-arrow" aria-hidden="true"></i>
                     <span class="rx-step">3. Delivery or Pickup</span>
                 </div>
             </div>
@@ -48,34 +44,34 @@
                 <!-- Left Column: Upload Dropzone & File Card -->
                 <div class="rx-upload-column">
 
-                    <!-- Div A: Drag and Drop Upload Zone -->
-                    <div class="rx-dropzone">
+                    <!-- Drag and Drop Upload Zone -->
+                    <div class="rx-dropzone" id="rx-dropzone">
                         <div class="rx-dropzone-icon">
-                            <i class="fa-solid fa-cloud-arrow-up"></i>
+                            <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i>
                         </div>
                         <p class="rx-dropzone-text">
                             Drag and drop your prescription here or
                             <label for="rx-file-input" class="rx-browse-link">Browse files</label>
                         </p>
-                        <span class="rx-dropzone-hint">(Supports JPG, PNG, PDF)</span>
-                        <input type="file" id="rx-file-input" accept=".jpg,.jpeg,.png,.pdf" hidden>
+                        <span class="rx-dropzone-hint">(Supports JPG, PNG — max 5 MB)</span>
+                        <input type="file" id="rx-file-input" accept=".jpg,.jpeg,.png" hidden>
                     </div>
 
-                    <!-- Div B: Uploaded File Item Preview -->
-                    <div class="rx-file-item">
+                    <!-- Selected File Item Preview -->
+                    <div class="rx-file-item" id="rx-file-item" hidden>
                         <div class="rx-file-info">
                             <div class="rx-file-thumb">
-                                <i class="fa-solid fa-file-prescription"></i>
+                                <i class="fa-solid fa-file-prescription" aria-hidden="true"></i>
                             </div>
-                            <span class="rx-file-name">rx_scanned_oct2026.jpg</span>
+                            <span class="rx-file-name" id="rx-file-name"></span>
                         </div>
 
                         <div class="rx-file-actions">
-                            <span class="rx-status-check" title="Uploaded successfully">
-                                <i class="fa-solid fa-circle-check"></i>
+                            <span class="rx-status-check" title="Ready to upload">
+                                <i class="fa-solid fa-circle-check" aria-hidden="true"></i>
                             </span>
-                            <button class="rx-btn-delete" aria-label="Delete file">
-                                <i class="fa-solid fa-trash-can"></i>
+                            <button type="button" class="rx-btn-delete" id="rx-file-delete" aria-label="Remove selected file">
+                                <i class="fa-solid fa-trash-can" aria-hidden="true"></i>
                             </button>
                         </div>
                     </div>
@@ -86,55 +82,39 @@
                 <div class="rx-form-column">
                     <h2 class="rx-form-title">Enter Your Details</h2>
 
-                    <form class="rx-form">
+                    <div id="rx-form-message" class="form-message" role="status" aria-live="polite" hidden></div>
+
+                    <form class="rx-form" id="rx-upload-form" novalidate>
 
                         <!-- Patient Name -->
                         <div class="form-group">
                             <label for="patient-name">Patient's Full Name</label>
-                            <input type="text" id="patient-name" class="form-input" placeholder="Patient's Full Name"
-                                required>
+                            <input type="text" id="patient-name" name="patient_name" class="form-input"
+                                placeholder="Patient's Full Name" maxlength="100" required>
                         </div>
 
                         <!-- Contact Number -->
                         <div class="form-group">
                             <label for="contact-number">Contact Number</label>
-                            <input type="tel" id="contact-number" class="form-input" placeholder="Contact Number"
-                                required>
-                        </div>
-
-                        <!-- Delivery Preference Options (Custom Radio Selector) -->
-                        <div class="form-group">
-                            <label>Delivery Preference</label>
-                            <div class="delivery-options-grid">
-                                <label class="delivery-option-card active-option">
-                                    <input type="radio" name="delivery_preference" value="home" checked hidden>
-                                    <i class="fa-solid fa-house-medical"></i>
-                                    <span>Home Delivery</span>
-                                </label>
-
-                                <label class="delivery-option-card">
-                                    <input type="radio" name="delivery_preference" value="pickup" hidden>
-                                    <i class="fa-solid fa-store"></i>
-                                    <span>In-Store Pickup</span>
-                                </label>
-                            </div>
+                            <input type="tel" id="contact-number" name="contact_number" class="form-input"
+                                placeholder="Contact Number" minlength="10" maxlength="15" required>
                         </div>
 
                         <!-- Notes for Pharmacist -->
                         <div class="form-group">
                             <label for="pharmacist-notes">Special Notes for the Pharmacist</label>
-                            <textarea id="pharmacist-notes" class="form-textarea" rows="3"
+                            <textarea id="pharmacist-notes" name="notes" class="form-textarea" rows="3" maxlength="500"
                                 placeholder="e.g., request generic alternatives, or mention if specific brands are needed"></textarea>
                         </div>
 
                         <!-- Submit Button -->
-                        <button type="submit" class="rx-submit-btn">
+                        <button type="submit" class="rx-submit-btn" id="rx-submit-btn">
                             Submit Prescription
                         </button>
 
                         <!-- Security & Verification Badge -->
                         <div class="rx-security-badge">
-                            <span><i class="fa-solid fa-lock"></i> HIPAA Compliant &amp; Secure</span>
+                            <span><i class="fa-solid fa-lock" aria-hidden="true"></i> HIPAA Compliant &amp; Secure</span>
                             <span class="rx-badge-divider">|</span>
                             <span>Verified by Licensed Pharmacists</span>
                         </div>
@@ -144,10 +124,25 @@
 
             </div>
         </section>
+
+        <!-- My Prescriptions & Medicine Quotes Section -->
+        <section class="rx-list-section" aria-labelledby="my-prescriptions-heading">
+            <div class="rx-list-container">
+                <div class="rx-list-header">
+                    <h2 id="my-prescriptions-heading" class="rx-list-title">My Prescriptions &amp; Medicine Quotes</h2>
+                    <button type="button" class="rx-refresh-btn" id="rx-refresh-btn">
+                        <i class="fa-solid fa-rotate-right" aria-hidden="true"></i> Refresh
+                    </button>
+                </div>
+                <div id="my-prescriptions-list" class="rx-cards-list"></div>
+            </div>
+        </section>
     </main>
+
     <div id="footer-placeholder"></div>
     <script src="../shared/config.js" defer></script>
     <script src="../shared/components.js" defer></script>
+    <script type="module" src="../features/prescriptions/upload.js"></script>
 </body>
 
 </html>

@@ -107,7 +107,8 @@
               background-color var(--transition-fast, 150ms ease);
 }
 
-.rx-dropzone:hover {
+.rx-dropzone:hover,
+.rx-dropzone.is-dragover {
   border-color: var(--color-primary, #0d9488);
   background-color: var(--color-primary-soft, #e6faf8);
 }
@@ -151,6 +152,10 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+}
+
+.rx-file-item[hidden] {
+  display: none;
 }
 
 .rx-file-info {
@@ -352,4 +357,321 @@
   .rx-step-arrow {
     font-size: 0.7rem;
   }
+}
+
+/* ==================== FORM MESSAGE & PRESCRIPTIONS LIST ==================== */
+.rx-form-column .form-message {
+  margin-bottom: 1rem;
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md, 0.5rem);
+  font-size: var(--font-size-sm, 0.875rem);
+  font-weight: var(--font-weight-medium, 500);
+  border: 1px solid transparent;
+}
+
+.rx-form-column .form-message[hidden],
+.rx-card-message[hidden] {
+  display: none;
+}
+
+.rx-form-column .form-message.is-error,
+.rx-card-message.is-error {
+  background-color: #fef2f2;
+  border-color: #fecaca;
+  color: #b91c1c;
+}
+
+.rx-form-column .form-message.is-success,
+.rx-card-message.is-success {
+  background-color: #f0fdf4;
+  border-color: #bbf7d0;
+  color: #15803d;
+}
+
+.rx-form-column .form-message.is-info,
+.rx-card-message.is-info {
+  background-color: #eff6ff;
+  border-color: #bfdbfe;
+  color: #1d4ed8;
+}
+
+.rx-submit-btn:disabled,
+.rx-confirm-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
+  transform: none;
+}
+
+.rx-list-section {
+  width: 100%;
+  padding: 2.5rem 1.5rem 4rem;
+  background-color: var(--color-surface-subtle, #f8fafc);
+  border-top: 1px solid var(--color-border, #dde5ec);
+}
+
+.rx-list-container {
+  max-width: 62rem;
+  margin: 0 auto;
+}
+
+.rx-list-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  flex-wrap: wrap;
+}
+
+.rx-list-title {
+  font-size: 1.4rem;
+  font-weight: var(--font-weight-bold, 700);
+  color: var(--color-secondary, #0f1b2d);
+}
+
+.rx-refresh-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.95rem;
+  border-radius: var(--radius-md, 0.5rem);
+  border: 1px solid var(--color-border, #dde5ec);
+  background-color: var(--color-surface, #ffffff);
+  color: var(--color-secondary, #0f1b2d);
+  font-family: var(--font-family-base);
+  font-size: 0.85rem;
+  font-weight: var(--font-weight-semibold, 600);
+  cursor: pointer;
+}
+
+.rx-refresh-btn:hover {
+  border-color: var(--color-primary, #0d9488);
+  color: var(--color-primary, #0d9488);
+}
+
+.rx-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.rx-empty-state {
+  background-color: var(--color-surface, #ffffff);
+  border: 1px dashed var(--color-border, #dde5ec);
+  border-radius: var(--radius-lg, 0.75rem);
+  padding: 2rem 1.5rem;
+  text-align: center;
+  color: var(--color-text-muted, #64748b);
+  font-size: 0.95rem;
+}
+
+.rx-empty-state a {
+  color: var(--color-primary, #0d9488);
+  font-weight: var(--font-weight-semibold, 600);
+  text-decoration: underline;
+}
+
+.rx-card {
+  background-color: var(--color-surface, #ffffff);
+  border: 1px solid var(--color-border, #dde5ec);
+  border-radius: var(--radius-xl, 1rem);
+  padding: 1.25rem 1.5rem;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+}
+
+.rx-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.rx-card-title {
+  font-size: 1.05rem;
+  font-weight: var(--font-weight-bold, 700);
+  color: var(--color-secondary, #0f1b2d);
+}
+
+.rx-card-meta {
+  font-size: 0.85rem;
+  color: var(--color-text-muted, #64748b);
+  margin-top: 0.25rem;
+}
+
+.rx-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.3rem 0.75rem;
+  border-radius: var(--radius-full, 9999px);
+  font-size: 0.78rem;
+  font-weight: var(--font-weight-bold, 700);
+  white-space: nowrap;
+}
+
+.rx-status-pending {
+  background-color: #fef3c7;
+  color: #b45309;
+}
+
+.rx-status-awaiting {
+  background-color: #dbeafe;
+  color: #1d4ed8;
+}
+
+.rx-status-approved {
+  background-color: #dcfce7;
+  color: #15803d;
+}
+
+.rx-status-rejected {
+  background-color: #fee2e2;
+  color: #b91c1c;
+}
+
+.rx-status-ordered {
+  background-color: var(--color-primary-soft, #e6faf8);
+  color: var(--color-primary-dark, #0b7c72);
+}
+
+.rx-note-box {
+  padding: 0.75rem 1rem;
+  border-radius: var(--radius-md, 0.5rem);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.rx-note-box.is-reject {
+  background-color: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #991b1b;
+}
+
+.rx-note-box.is-pharmacist {
+  background-color: #f0fdfa;
+  border: 1px solid #99f6e4;
+  color: #115e59;
+}
+
+.rx-items-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--color-border, #dde5ec);
+  border-radius: var(--radius-md, 0.5rem);
+}
+
+.rx-items-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.rx-items-table th,
+.rx-items-table td {
+  padding: 0.6rem 0.85rem;
+  text-align: left;
+  border-bottom: 1px solid var(--color-border, #dde5ec);
+}
+
+.rx-items-table th {
+  background-color: var(--color-surface-subtle, #f8fafc);
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--color-secondary, #0f1b2d);
+}
+
+.rx-items-table td.num,
+.rx-items-table th.num {
+  text-align: right;
+}
+
+.rx-items-table tr:last-child td {
+  border-bottom: none;
+}
+
+.rx-quote-total {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  font-size: 1rem;
+  font-weight: var(--font-weight-bold, 700);
+  color: var(--color-secondary, #0f1b2d);
+}
+
+.rx-confirm-panel {
+  border-top: 1px solid var(--color-border, #dde5ec);
+  padding-top: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.9rem;
+}
+
+.rx-confirm-heading {
+  font-size: 0.95rem;
+  font-weight: var(--font-weight-bold, 700);
+  color: var(--color-secondary, #0f1b2d);
+}
+
+.rx-confirm-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 0.9rem;
+}
+
+.rx-confirm-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.rx-confirm-field[hidden] {
+  display: none;
+}
+
+.rx-confirm-field label {
+  font-size: 0.82rem;
+  font-weight: var(--font-weight-semibold, 600);
+  color: var(--color-secondary, #0f1b2d);
+}
+
+.rx-confirm-field select {
+  padding: 0.55rem 0.75rem;
+  border: 1.5px solid var(--color-border, #dde5ec);
+  border-radius: var(--radius-md, 0.5rem);
+  font-family: var(--font-family-base);
+  font-size: 0.875rem;
+  background-color: var(--color-surface, #ffffff);
+  color: var(--color-text-body, #1e293b);
+}
+
+.rx-confirm-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.rx-confirm-btn {
+  padding: 0.7rem 1.35rem;
+  border-radius: var(--radius-full, 9999px);
+  border: none;
+  background-color: var(--color-primary, #0d9488);
+  color: var(--color-text-inverse, #ffffff);
+  font-family: var(--font-family-base);
+  font-weight: var(--font-weight-bold, 700);
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+
+.rx-confirm-btn:hover {
+  background-color: var(--color-primary-dark, #0b7c72);
+}
+
+.rx-card-message {
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-md, 0.5rem);
+  font-size: 0.84rem;
+  font-weight: var(--font-weight-medium, 500);
 }
