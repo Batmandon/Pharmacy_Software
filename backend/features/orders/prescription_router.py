@@ -3,27 +3,14 @@ from typing import Annotated, Literal
 from uuid import uuid4
 
 import psycopg
-from fastapi import (
-    APIRouter,
-    Depends,
-    File,
-    Form,
-    HTTPException,
-    Path as PathParameter,
-    Query,
-    Response,
-    UploadFile,
-    status,
-)
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Path as PathParameter, Query, Response, UploadFile, status
+
 from pydantic import ValidationError
 
 from database import get_db
 from features.auth.auth_repo import get_current_user, require_admin
-from features.orders.order_repo import (
-    AddressNotFound,
-    MissingBatchPrice,
-    OutOfStock,
-)
+from features.orders.order_repo import  AddressNotFound, MissingBatchPrice, OutOfStock
+
 from features.orders.prescription_model import (
     AdminPrescriptionResponse,
     AdminPrescriptionReview,
@@ -47,14 +34,40 @@ admin_router = APIRouter(
 )
 
 
+def get_prescription_repo(conn=Depends(get_db)) -> PrescriptionRepository:
+    """Provide a request-scoped PrescriptionRepository backed by the DB pool."""
+    return PrescriptionRepository(conn)
+
+
+def get_verified_identity(user=Depends(get_current_user),repo: PrescriptionRepository = Depends(get_prescription_repo),) -> tuple[int, str]:
+    """Resolve (user_id, role) for the authenticated user or raise 401."""
+    user_id, user_role = repo.get_user_identity(user["sub"])
+    if user_id is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authenticated user no longer exists.",
+        )
+    return user_id, user_role
+
+
+def get_verified_user_id(identity: tuple[int, str] = Depends(get_verified_identity),) -> int:
+    """Extract only user_id from the request-cached verified identity."""
+    return identity[0]
+
+
+RepoDep = Annotated[PrescriptionRepository, Depends(get_prescription_repo)]
+IdentityDep = Annotated[tuple[int, str], Depends(get_verified_identity)]
+UserIdDep = Annotated[int, Depends(get_verified_user_id)]
+
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 async def upload_prescription(
+    user_id: UserIdDep,
+    repo: RepoDep,
     patient_name: Annotated[str, Form(min_length=1, max_length=100)],
     contact_number: Annotated[str, Form(min_length=10, max_length=15)],
     notes: Annotated[str | None, Form(max_length=500)] = None,
     image: UploadFile = File(...),
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
 ):
     clean_patient_name = patient_name.strip()
     clean_contact = contact_number.strip()
@@ -65,18 +78,7 @@ async def upload_prescription(
     if not clean_patient_name:
         raise HTTPException(status_code=422, detail="patient_name cannot be blank")
     if len(clean_contact) < 10:
-        raise HTTPException(
-            status_code=422,
-            detail="contact_number must be at least 10 characters",
-        )
-
-    repository = PrescriptionRepository(conn)
-    user_id, _ = repository.get_user_identity(user["sub"])
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
-        )
+        raise HTTPException(status_code=422, detail="contact_number must be at least 10 characters")
 
     try:
         CustomerPrescription(image=image)
@@ -113,7 +115,7 @@ async def upload_prescription(
         ) from exc
 
     try:
-        prescription = repository.create_prescription(
+        prescription = repo.create_prescription(
             user_id=user_id,
             file_path=file_path,
             patient_name=clean_patient_name,
@@ -131,36 +133,19 @@ async def upload_prescription(
 
 
 @router.get("")
-def list_my_prescriptions(
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
-):
-    repository = PrescriptionRepository(conn)
-    user_id, _ = repository.get_user_identity(user["sub"])
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
-        )
-
-    return {"items": repository.list_customer_prescriptions(user_id)}
+def list_my_prescriptions(user_id: UserIdDep, repo: RepoDep):
+    return {"items": repo.list_customer_prescriptions(user_id)}
 
 
 @router.get("/{prescription_id}/file")
 def get_prescription_file(
+    identity: IdentityDep,
+    repo: RepoDep,
     prescription_id: int = PathParameter(ge=1),
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
 ):
-    repository = PrescriptionRepository(conn)
-    user_id, user_role = repository.get_user_identity(user["sub"])
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
-        )
+    user_id, user_role = identity
 
-    record = repository.get_prescription_file_info(prescription_id)
+    record = repo.get_prescription_file_info(prescription_id)
     if record is None:
         raise HTTPException(status_code=404, detail="Prescription not found")
 
@@ -187,20 +172,12 @@ def get_prescription_file(
 @router.post("/{prescription_id}/confirm-order", status_code=status.HTTP_201_CREATED)
 def confirm_prescription_order(
     payload: ConfirmPrescriptionOrder,
+    user_id: UserIdDep,
+    repo: RepoDep,
     prescription_id: int = PathParameter(ge=1),
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
 ):
-    repository = PrescriptionRepository(conn)
-    user_id, _ = repository.get_user_identity(user["sub"])
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
-        )
-
     try:
-        result = repository.confirm_prescription_order(
+        result = repo.confirm_prescription_order(
             prescription_id,
             user_id,
             payload,
@@ -232,11 +209,11 @@ def confirm_prescription_order(
 )
 def review_prescription(
     review: AdminPrescriptionReview,
+    repo: RepoDep,
     prescription_id: int = PathParameter(ge=1),
     admin=Depends(require_admin),
-    conn=Depends(get_db),
 ):
-    result = PrescriptionRepository(conn).review_prescription(
+    result = repo.review_prescription(
         prescription_id,
         admin["sub"],
         review,
@@ -251,6 +228,7 @@ def review_prescription(
 
 @admin_router.get("/prescriptions")
 def admin_list_prescriptions(
+    repo: RepoDep,
     status_filter: Literal[
         "pending",
         "approved",
@@ -260,9 +238,8 @@ def admin_list_prescriptions(
     | None = Query(None, alias="status"),
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=100),
-    conn=Depends(get_db),
 ):
-    return PrescriptionRepository(conn).list_admin_prescriptions(
+    return repo.list_admin_prescriptions(
         status_filter=status_filter,
         page=page,
         page_size=page_size,
@@ -275,8 +252,8 @@ def admin_list_prescriptions(
 )
 def admin_review_prescription(
     review: AdminPrescriptionReview,
+    repo: RepoDep,
     prescription_id: int = PathParameter(ge=1),
     admin=Depends(require_admin),
-    conn=Depends(get_db),
 ):
-    return review_prescription(review, prescription_id, admin, conn)
+    return review_prescription(review, repo, prescription_id, admin)
