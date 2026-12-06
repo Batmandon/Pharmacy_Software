@@ -1,10 +1,11 @@
 from features.address.address_model import CreateAddress, UpdateAddress
+from shared.deps import DbConn
 
 MAX_ADDRESSES = 3
 
 
 class AddressRepository:
-    def __init__(self, conn):
+    def __init__(self, conn: DbConn):
         self.conn = conn
 
     # ---------- helpers ----------
