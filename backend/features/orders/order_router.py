@@ -1,7 +1,23 @@
-from fastapi import APIRouter, Depends, HTTPException, Path, status, Query
-from features.auth.auth_repo import get_current_user, require_admin
-from database import get_db
-from features.products.repository_reads import ReadProductOperation
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from features.auth.auth_repo import require_admin
+from features.orders.order_model import (
+    AddCartItem,
+    AddCartItemOut,
+    AdminOrderDetailOut,
+    AdminOrderListOut,
+    CartOut,
+    DashboardStatsOut,
+    OrderDetailOut,
+    OrderListOut,
+    OrderStatus,
+    OrderStatusChangeOut,
+    PlaceOrder,
+    PlaceOrderOut,
+    UpdateOrderStatus,
+)
 from features.orders.order_repo import (
     AddressNotFound,
     EmptyCart,
@@ -11,106 +27,46 @@ from features.orders.order_repo import (
     OutOfStock,
     PrescriptionRequired,
 )
-from features.orders.order_model import AddCartItem, OrderStatus, PlaceOrder, UpdateOrderStatus
+from features.products.repository_reads import ReadProductOperation
+from shared.deps import CurrentUserId, DbConn, PaginationDep, PositivePathId, get_verified_user_id, unwrap_result
+from shared.schemas import MessageResponse
+
+router = APIRouter(prefix="/orders", tags=["orders"], dependencies=[Depends(get_verified_user_id)])
+OrderRepoDep = Annotated[OrderRepository, Depends()]
 
 
-router = APIRouter(prefix="/orders", tags=["orders"])
-
-
-@router.post("/items", status_code=status.HTTP_201_CREATED)
-def add_cart_item(
-    item: AddCartItem,
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
-):
-    repository = OrderRepository(conn)
-    user_id = repository.get_user_id(user["sub"])
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
-        )
-
-    result = repository.add_cart_item(user_id, item.product_id, item.quantity)
-    if "error" in result:
-        raise HTTPException(
-            status_code=result["status_code"],
-            detail=result["error"],
-        )
+@router.post("/items", status_code=status.HTTP_201_CREATED, response_model=AddCartItemOut)
+def add_cart_item(item: AddCartItem, user_id: CurrentUserId, repo: OrderRepoDep):
+    result = unwrap_result(repo.add_cart_item(user_id, item.product_id, item.quantity))
     return {"message": "Cart item added successfully", "cart_item": result}
 
 
-@router.delete("/items/{product_id}")
-def delete_cart_item(
-    product_id: int = Path(gt=0),
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
-):
-    repository = OrderRepository(conn)
-    user_id = repository.get_user_id(user["sub"])
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
-        )
-
-    result = repository.delete_cart_item(user_id, product_id)
-
-    if "error" in result:
-        raise HTTPException(
-            status_code=result["status_code"],
-            detail=result["error"],
-        )
+@router.delete("/items/{product_id}", response_model=MessageResponse)
+def delete_cart_item(product_id: PositivePathId, user_id: CurrentUserId, repo: OrderRepoDep):
+    unwrap_result(repo.delete_cart_item(user_id, product_id))
     return {"message": "Cart item removed successfully"}
 
 
-@router.get("/items")
-def get_cart_items(
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
-):
+@router.get("/items", response_model=CartOut)
+def get_cart_items(user_id: CurrentUserId, repo: OrderRepoDep):
     try:
-        repository = OrderRepository(conn)
-        user_id = repository.get_user_id(user["sub"])
-        if user_id is None:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Authenticated user no longer exists.",
-            )
-        result = repository.get_cart_items(user_id)
+        result = repo.get_cart_items(user_id)
     except OutOfStock as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Not enough stock for {e.product_name}",
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Not enough stock for {e.product_name}")
     except MissingBatchPrice as e:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=f"Batch price is not set for {e.product_name}",
-        )
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Batch price is not set for {e.product_name}")
 
-    if "error" in result:
-        raise HTTPException(
-            status_code=result["status_code"],
-            detail=result["error"],
-        )
-    return result
+    return unwrap_result(result)
 
 
-
-@router.post("", status_code=201)
-def place_order(order: PlaceOrder,user=Depends(get_current_user),conn=Depends(get_db),):
-    repository = OrderRepository(conn)
-    user_id = repository.get_user_id(user["sub"])
-    if user_id is None:
-        raise HTTPException(status_code=401, detail="Authenticated user no longer exists.")
-
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=PlaceOrderOut)
+def place_order(order: PlaceOrder, user_id: CurrentUserId, repo: OrderRepoDep):
     try:
-        return repository.place_order(
+        return repo.place_order(
             user_id=user_id,
             address_id=order.address_id,
             payment_method=order.payment_method.value,
-            delivery_preference=order.delivery_preference,
+            delivery_preference=order.delivery_preference.value if order.delivery_preference else None,
             prescription_id=order.prescription_id,
         )
     except AddressNotFound:
@@ -124,110 +80,55 @@ def place_order(order: PlaceOrder,user=Depends(get_current_user),conn=Depends(ge
     except PrescriptionRequired as e:
         raise HTTPException(status_code=400, detail=f"Prescription required for {e.product_name}")
     except InvalidPrescription:
-        raise HTTPException(status_code=400, detail="Prescription does not exist or is not approved",)
+        raise HTTPException(status_code=400, detail="Prescription does not exist or is not approved")
 
 
-@router.get("")
-@router.get("/account/orders")
-def my_orders(
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
-):
-    repository = OrderRepository(conn)
-    user_id = repository.get_user_id(user["sub"])
-    if user_id is None:
-        raise HTTPException(status_code=401, detail="Authenticated user no longer exists.")
-
-    return repository.list_orders(user_id, page, page_size)
+@router.get("", response_model=OrderListOut)
+@router.get("/account/orders", response_model=OrderListOut)
+def my_orders(pagination: PaginationDep, user_id: CurrentUserId, repo: OrderRepoDep):
+    return repo.list_orders(user_id, pagination=pagination)
 
 
-@router.get("/{order_id}")
-def get_order(
-    order_id: int,
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
-):
-    repository = OrderRepository(conn)
-    user_id = repository.get_user_id(user["sub"])
-    if user_id is None:
-        raise HTTPException(status_code=401, detail="Authenticated user no longer exists.")
-
-    order = repository.get_order(order_id, user_id)
-
+@router.get("/{order_id}", response_model=OrderDetailOut)
+def get_order(order_id: PositivePathId, user_id: CurrentUserId, repo: OrderRepoDep):
+    order = repo.get_order(order_id, user_id)
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
     return order
 
 
-@router.post("/{order_id}/cancel")
-def cancel_order(
-    order_id: int = Path(gt=0),
-    user=Depends(get_current_user),
-    conn=Depends(get_db),
-):
-    repository = OrderRepository(conn)
-    user_id = repository.get_user_id(user["sub"])
-    if user_id is None:
-        raise HTTPException(status_code=401, detail="Authenticated user no longer exists.")
-
-    result = repository.cancel_order(order_id, user_id)
-
-    if "error" in result:
-        raise HTTPException(status_code=result["status_code"], detail=result["error"])
-    return {"message": "Order cancelled successfully", "order_id": order_id, "status": "cancelled"}
+@router.post("/{order_id}/cancel", response_model=OrderStatusChangeOut)
+def cancel_order(order_id: PositivePathId, user_id: CurrentUserId, repo: OrderRepoDep):
+    unwrap_result(repo.cancel_order(order_id, user_id))
+    return {"message": "Order cancelled successfully", "order_id": order_id, "status": OrderStatus.cancelled}
 
 
 # ---------- Admin dashboard ----------
 # Second router in this file (different prefix + admin-only). Include it in main.py too.
-admin_router = APIRouter(
-    prefix="/admin",
-    tags=["admin-orders"],
-    dependencies=[Depends(require_admin)],
-)
+admin_router = APIRouter(prefix="/admin", tags=["admin-orders"], dependencies=[Depends(require_admin)])
 
 
-@admin_router.get("/dashboard")
-def dashboard(conn=Depends(get_db)):
-    stats = OrderRepository(conn).get_dashboard_stats()
+@admin_router.get("/dashboard", response_model=DashboardStatsOut)
+def dashboard(repo: OrderRepoDep, conn: DbConn):
+    stats = repo.get_dashboard_stats()
     counts = ReadProductOperation(conn).get_counts()
-
     return {**stats, **counts}
 
 
-@admin_router.get("/orders")
-def admin_list_orders(
-    status_filter: OrderStatus | None = Query(None, alias="status"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(20, ge=1, le=100),
-    conn=Depends(get_db),
-):
-    return OrderRepository(conn).list_all_orders(
-        status_filter.value if status_filter else None, page, page_size
-    )
+@admin_router.get("/orders", response_model=AdminOrderListOut)
+def admin_list_orders(pagination: PaginationDep, repo: OrderRepoDep, status_filter: OrderStatus | None = Query(None, alias="status")):
+    return repo.list_all_orders(status_filter.value if status_filter else None, pagination=pagination)
 
 
-@admin_router.get("/orders/{order_id}")
-def admin_get_order(
-    order_id: int = Path(gt=0),
-    conn=Depends(get_db),
-):
-    order = OrderRepository(conn).get_order_admin(order_id)
-
+@admin_router.get("/orders/{order_id}", response_model=AdminOrderDetailOut)
+def admin_get_order(order_id: PositivePathId, repo: OrderRepoDep):
+    order = repo.get_order_admin(order_id)
     if order is None:
         raise HTTPException(status_code=404, detail="Order not found")
     return order
 
 
-@admin_router.patch("/orders/{order_id}/status")
-def update_order_status(
-    body: UpdateOrderStatus,
-    order_id: int = Path(gt=0),
-    conn=Depends(get_db),
-):
-    result = OrderRepository(conn).update_order_status(order_id, body.status.value)
-
-    if "error" in result:
-        raise HTTPException(status_code=result["status_code"], detail=result["error"])
+@admin_router.patch("/orders/{order_id}/status", response_model=OrderStatusChangeOut)
+def update_order_status(body: UpdateOrderStatus, order_id: PositivePathId, repo: OrderRepoDep):
+    result = unwrap_result(repo.update_order_status(order_id, body.status.value))
     return {"message": "Order status updated", "order_id": order_id, "status": result["status"]}

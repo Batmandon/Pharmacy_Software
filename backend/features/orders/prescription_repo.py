@@ -1,29 +1,29 @@
 from features.auth.auth_repo import get_user
-from features.orders.order_repo import OrderRepository
-from features.orders.prescription_model import AdminPrescriptionReview,ConfirmPrescriptionOrder
+from features.orders.order_model import DeliveryPreference
+from features.orders.order_repo import OrderRepository, resolve_pagination
+from features.orders.prescription_model import (
+    AdminPrescriptionReview,
+    ConfirmPrescriptionOrder,
+    PrescriptionPaymentMethod,
+    PrescriptionStatus,
+)
+from shared.deps import DbConn, PaginationParams
 from shared.pricing import selling_price
 
 
 class PrescriptionRepository:
-    def __init__(self, conn):
+    def __init__(self, conn: DbConn):
         self.conn = conn
 
+    # Return (user_id, role) for the given email, or (None, None) if not found.
     def get_user_identity(self, email: str) -> tuple[int | None, str | None]:
-        """Return (user_id, role) for the given email, or (None, None) if not found."""
         with self.conn.cursor() as cur:
             user = get_user(cur, email, ("id", "role"))
             if user is None:
                 return None, None
             return user["id"], user["role"]
 
-    def create_prescription(
-        self,
-        user_id: int,
-        file_path: str,
-        patient_name: str,
-        contact_number: str,
-        notes: str | None,
-    ):
+    def create_prescription(self, user_id: int, file_path: str, patient_name: str, contact_number: str, notes: str | None):
         with self.conn.cursor() as cur:
             cur.execute(
                 """
@@ -78,11 +78,7 @@ class PrescriptionRepository:
             (list(by_id.keys()),),
         )
         for row in cur.fetchall():
-            price = (
-                selling_price(row["mrp"], row["discount_percent"])
-                if row["mrp"] is not None
-                else None
-            )
+            price = selling_price(row["mrp"], row["discount_percent"]) if row["mrp"] is not None else None
             by_id[row["prescription_id"]]["items"].append(
                 {
                     "product_id": row["product_id"],
@@ -111,23 +107,12 @@ class PrescriptionRepository:
 
     def get_prescription_file_info(self, prescription_id: int):
         with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, user_id, file_path
-                FROM prescriptions
-                WHERE id = %s
-                """,
-                (prescription_id,),
-            )
+            cur.execute("SELECT id, user_id, file_path FROM prescriptions WHERE id = %s", (prescription_id,))
             return cur.fetchone()
 
-    def list_admin_prescriptions(
-        self,
-        status_filter: str | None = None,
-        page: int = 1,
-        page_size: int = 50,
-    ) -> dict:
-        offset = (page - 1) * page_size
+    def list_admin_prescriptions(self, status_filter: PrescriptionStatus | str | None = None, page: int | PaginationParams = 1, page_size: int = 50, *, pagination: PaginationParams | None = None) -> dict:
+        resolved = resolve_pagination(page, page_size, pagination)
+        status_value = status_filter.value if isinstance(status_filter, PrescriptionStatus) else status_filter
         with self.conn.cursor() as cur:
             cur.execute(
                 """
@@ -148,7 +133,7 @@ class PrescriptionRepository:
                 ORDER BY p.created_at DESC, p.id DESC
                 LIMIT %s OFFSET %s
                 """,
-                (status_filter, status_filter, page_size, offset),
+                (status_value, status_value, resolved.page_size, resolved.offset),
             )
             items = self._attach_items(cur, cur.fetchall())
 
@@ -158,65 +143,40 @@ class PrescriptionRepository:
                 FROM prescriptions
                 WHERE (%s::text IS NULL OR status = %s::text)
                 """,
-                (status_filter, status_filter),
+                (status_value, status_value),
             )
             total = cur.fetchone()["total"]
 
-        return {"items": items, "page": page, "page_size": page_size, "total": total}
+        return {"items": items, "page": resolved.page, "page_size": resolved.page_size, "total": total}
 
-    def review_prescription(
-        self,
-        prescription_id: int,
-        reviewer_email: str,
-        review: AdminPrescriptionReview,
-    ):
+    def review_prescription(self, prescription_id: int, reviewer_email: str, review: AdminPrescriptionReview):
+        status_value = review.status.value if isinstance(review.status, PrescriptionStatus) else review.status
         with self.conn.transaction():
             with self.conn.cursor() as cur:
                 reviewer = get_user(cur, reviewer_email, ("id",))
                 if reviewer is None:
-                    return {
-                        "error": "Authenticated admin no longer exists.",
-                        "status_code": 401,
-                    }
+                    return {"error": "Authenticated admin no longer exists.", "status_code": 401}
 
-                cur.execute(
-                    "SELECT id FROM prescriptions WHERE id = %s FOR UPDATE",
-                    (prescription_id,),
-                )
+                cur.execute("SELECT id FROM prescriptions WHERE id = %s FOR UPDATE", (prescription_id,))
                 if cur.fetchone() is None:
-                    return {
-                        "error": f"Prescription with ID {prescription_id} does not exist.",
-                        "status_code": 404,
-                    }
+                    return {"error": f"Prescription with ID {prescription_id} does not exist.", "status_code": 404}
 
                 if review.items:
                     product_ids = [item.product_id for item in review.items]
-                    cur.execute(
-                        "SELECT id FROM products WHERE id = ANY(%s)",
-                        (product_ids,),
-                    )
+                    cur.execute("SELECT id FROM products WHERE id = ANY(%s)", (product_ids,))
                     found_ids = {row["id"] for row in cur.fetchall()}
                     missing_ids = [pid for pid in product_ids if pid not in found_ids]
                     if missing_ids:
-                        return {
-                            "error": f"Product with ID {missing_ids[0]} does not exist.",
-                            "status_code": 404,
-                        }
+                        return {"error": f"Product with ID {missing_ids[0]} does not exist.", "status_code": 404}
 
-                cur.execute(
-                    "DELETE FROM prescription_items WHERE prescription_id = %s",
-                    (prescription_id,),
-                )
+                cur.execute("DELETE FROM prescription_items WHERE prescription_id = %s", (prescription_id,))
                 if review.items:
                     cur.executemany(
                         """
                         INSERT INTO prescription_items (prescription_id, product_id, quantity)
                         VALUES (%s, %s, %s)
                         """,
-                        [
-                            (prescription_id, item.product_id, item.quantity)
-                            for item in review.items
-                        ],
+                        [(prescription_id, item.product_id, item.quantity) for item in review.items],
                     )
 
                 cur.execute(
@@ -231,27 +191,13 @@ class PrescriptionRepository:
                     RETURNING id, status, reviewed_by, reviewed_at,
                               reject_reason, pharmacist_note
                     """,
-                    (
-                        review.status,
-                        reviewer["id"],
-                        review.reject_reason,
-                        review.pharmacist_note,
-                        prescription_id,
-                    ),
+                    (status_value, reviewer["id"], review.reject_reason, review.pharmacist_note, prescription_id),
                 )
                 result = cur.fetchone()
-                result["items"] = [
-                    {"product_id": item.product_id, "quantity": item.quantity}
-                    for item in review.items
-                ]
+                result["items"] = [{"product_id": item.product_id, "quantity": item.quantity} for item in review.items]
                 return result
 
-    def confirm_prescription_order(
-        self,
-        prescription_id: int,
-        user_id: int,
-        payload: ConfirmPrescriptionOrder,
-    ) -> dict:
+    def confirm_prescription_order(self, prescription_id: int, user_id: int, payload: ConfirmPrescriptionOrder) -> dict:
         with self.conn.transaction():
             with self.conn.cursor() as cur:
                 cur.execute(
@@ -265,20 +211,11 @@ class PrescriptionRepository:
                 )
                 prescription = cur.fetchone()
                 if prescription is None:
-                    return {
-                        "error": f"Prescription with ID {prescription_id} does not exist.",
-                        "status_code": 404,
-                    }
+                    return {"error": f"Prescription with ID {prescription_id} does not exist.", "status_code": 404}
 
-                if prescription["status"] not in (
-                    "approved",
-                    "awaiting_customer_confirmation",
-                ):
+                if prescription["status"] not in (PrescriptionStatus.approved, PrescriptionStatus.awaiting_customer_confirmation):
                     return {
-                        "error": (
-                            "Prescription cannot be ordered while status is "
-                            f"'{prescription['status']}'."
-                        ),
+                        "error": f"Prescription cannot be ordered while status is '{prescription['status']}'.",
                         "status_code": 409,
                     }
 
@@ -294,18 +231,25 @@ class PrescriptionRepository:
                 )
                 items = cur.fetchall()
                 if not items:
-                    return {
-                        "error": "No medicines have been assigned to this prescription.",
-                        "status_code": 400,
-                    }
+                    return {"error": "No medicines have been assigned to this prescription.", "status_code": 400}
 
+                payment_method = (
+                    payload.payment_method.value
+                    if isinstance(payload.payment_method, PrescriptionPaymentMethod)
+                    else payload.payment_method
+                )
+                delivery_preference = (
+                    payload.delivery_preference.value
+                    if isinstance(payload.delivery_preference, DeliveryPreference)
+                    else payload.delivery_preference
+                )
                 order_result = OrderRepository(self.conn).create_order_from_items(
                     cur,
                     user_id=user_id,
                     items=items,
                     address_id=payload.address_id,
-                    payment_method=payload.payment_method,
-                    delivery_preference=payload.delivery_preference,
+                    payment_method=payment_method,
+                    delivery_preference=delivery_preference,
                     prescription_id=prescription_id,
                     allow_rx=True,
                 )

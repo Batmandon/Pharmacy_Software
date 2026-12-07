@@ -2,23 +2,43 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from psycopg.types.json import Jsonb
 
-from features.auth.auth_repo import get_user
+from features.orders.order_model import DeliveryPreference, OrderStatus, PaymentMethod
+from features.orders.prescription_model import PrescriptionStatus
 from features.products.repository_reads import strength_label
+from shared.deps import DbConn, PaginationParams
 from shared.pricing import selling_price
 
-# Schedules that need a prescription. Orders with these are blocked until the
-# prescription flow is built.
+# Schedules that need a prescription. Orders with these are blocked unless covered by an approved prescription.
 RX_SCHEDULES = {"H", "H1", "X"}
 
 # Order status flow: it can only move forward (skipping steps is fine, e.g. pickup
 # orders can go pending -> delivered). "delivered" and "cancelled" are final.
-ORDER_STATUS_STEPS = ["pending", "confirmed", "processing", "shipped", "delivered"]
-ADMIN_CANCELLABLE = {"pending", "confirmed", "processing", "shipped"}
-CUSTOMER_CANCELLABLE = {"pending"}
+ORDER_STATUS_STEPS = [
+    OrderStatus.pending,
+    OrderStatus.confirmed,
+    OrderStatus.processing,
+    OrderStatus.shipped,
+    OrderStatus.delivered,
+]
+ADMIN_CANCELLABLE = {
+    OrderStatus.pending,
+    OrderStatus.confirmed,
+    OrderStatus.processing,
+    OrderStatus.shipped,
+}
+CUSTOMER_CANCELLABLE = {OrderStatus.pending}
+
+
+def resolve_pagination(page: int | PaginationParams, page_size: int, pagination: PaginationParams | None) -> PaginationParams:
+    if pagination is not None:
+        return pagination
+    if isinstance(page, PaginationParams):
+        return page
+    return PaginationParams(page=page, page_size=page_size)
 
 
 def can_change_status(current: str, new: str) -> bool:
-    if new == "cancelled":
+    if new == OrderStatus.cancelled:
         return current in ADMIN_CANCELLABLE
     if current not in ORDER_STATUS_STEPS or new not in ORDER_STATUS_STEPS:
         return False
@@ -26,7 +46,8 @@ def can_change_status(current: str, new: str) -> bool:
 
 
 class OrderError(Exception):
-    """Base class for expected order problems. The router maps these to HTTP errors."""
+    # Base class for expected order problems. The router maps these to HTTP errors.
+    pass
 
 
 class AddressNotFound(OrderError):
@@ -60,31 +81,17 @@ class InvalidPrescription(OrderError):
 
 
 class OrderRepository:
-    def __init__(self, conn):
+    def __init__(self, conn: DbConn):
         self.conn = conn
-
-    def get_user_id(self, email: str):
-        with self.conn.cursor() as cur:
-            user = get_user(cur, email, ("id",))
-            return user["id"] if user is not None else None
 
     def add_cart_item(self, user_id: int, product_id: int, quantity: int):
         with self.conn.cursor() as cur:
-            cur.execute(
-                "SELECT id, is_active FROM products WHERE id = %s FOR UPDATE",
-                (product_id,),
-            )
+            cur.execute("SELECT id, is_active FROM products WHERE id = %s FOR UPDATE", (product_id,))
             product = cur.fetchone()
             if product is None:
-                return {
-                    "error": f"Product with ID {product_id} does not exist.",
-                    "status_code": 404,
-                }
+                return {"error": f"Product with ID {product_id} does not exist.", "status_code": 404}
             if not product["is_active"]:
-                return {
-                    "error": f"Product with ID {product_id} is not available.",
-                    "status_code": 409,
-                }
+                return {"error": f"Product with ID {product_id} is not available.", "status_code": 409}
 
             cur.execute(
                 """
@@ -111,10 +118,7 @@ class OrderRepository:
             requested_total = quantity + (existing["quantity"] if existing else 0)
             if requested_total > available_stock:
                 return {
-                    "error": (
-                        f"Only {available_stock} units of product ID {product_id} "
-                        "are currently available."
-                    ),
+                    "error": f"Only {available_stock} units of product ID {product_id} are currently available.",
                     "status_code": 409,
                 }
 
@@ -132,24 +136,12 @@ class OrderRepository:
 
     def delete_cart_item(self, user_id: int, product_id: int):
         if type(product_id) is not int or product_id <= 0:
-            return {
-                "error": "Product ID must be a positive integer.",
-                "status_code": 422,
-            }
+            return {"error": "Product ID must be a positive integer.", "status_code": 422}
 
         with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                DELETE FROM cart_items
-                WHERE user_id = %s AND product_id = %s
-                """,
-                (user_id, product_id),
-            )
+            cur.execute("DELETE FROM cart_items WHERE user_id = %s AND product_id = %s", (user_id, product_id))
             if cur.rowcount == 0:
-                return {
-                    "error": f"Product with ID {product_id} was not found in the cart.",
-                    "status_code": 404,
-                }
+                return {"error": f"Product with ID {product_id} was not found in the cart.", "status_code": 404}
 
         return {"deleted": True, "product_id": product_id}
 
@@ -210,10 +202,7 @@ class OrderRepository:
                     "pack_size": first_row["pack_size"],
                     "img_url": first_row["img_url"],
                     "quantity": quantity,
-                    "price": (item_total / quantity).quantize(
-                        Decimal("0.01"),
-                        rounding=ROUND_HALF_UP,
-                    ),
+                    "price": (item_total / quantity).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
                     "line_total": item_total,
                 }
             )
@@ -221,35 +210,22 @@ class OrderRepository:
 
         return {"items": items, "total": total}
 
-    def _resolve_order_address(self, cur, user_id: int, delivery_preference: str, address_id: int | None,) -> dict:
-        if delivery_preference == "pickup":
-            return {"type": "pickup"}
+    def _resolve_order_address(self, cur, user_id: int, delivery_preference: DeliveryPreference | str, address_id: int | None) -> dict:
+        if delivery_preference == DeliveryPreference.pickup:
+            return {"type": DeliveryPreference.pickup.value}
 
         if address_id is None:
             raise AddressNotFound()
-        cur.execute(
-            """
-            SELECT line, city, pincode, phone
-            FROM addresses
-            WHERE id = %s AND user_id = %s
-            """,
-            (address_id, user_id),
-        )
+        cur.execute("SELECT line, city, pincode, phone FROM addresses WHERE id = %s AND user_id = %s", (address_id, user_id))
         addr = cur.fetchone()
         if addr is None:
             raise AddressNotFound()
         return dict(addr)
 
-    def create_order_from_items(self,cur, *, user_id: int, items: list[dict], address_id: int | None,
-        payment_method: str,
-        delivery_preference: str,
-        prescription_id: int | None = None,
-        allow_rx: bool = False,
-    ) -> dict:
-        """Pick FEFO batches with row locks, create the order + items, and deduct stock."""
-        address_snapshot = self._resolve_order_address(
-            cur, user_id, delivery_preference, address_id
-        )
+    # Pick FEFO batches with row locks, create the order + items, and deduct stock.
+    def create_order_from_items(self, cur, *, user_id: int, items: list[dict], address_id: int | None, payment_method: str, delivery_preference: DeliveryPreference | str, prescription_id: int | None = None, allow_rx: bool = False) -> dict:
+        delivery_pref_value = delivery_preference.value if isinstance(delivery_preference, DeliveryPreference) else delivery_preference
+        address_snapshot = self._resolve_order_address(cur, user_id, delivery_pref_value, address_id)
 
         lines = []  # (product_id, batch_id, quantity, unit_price, mrp, discount_percent)
         total = Decimal("0")
@@ -278,16 +254,7 @@ class OrderRepository:
                     raise MissingBatchPrice(item["name"])
                 sp = selling_price(batch["mrp"], batch["discount_percent"])
                 take = min(needed, batch["quantity"])
-                lines.append(
-                    (
-                        item["product_id"],
-                        batch["id"],
-                        take,
-                        sp,
-                        batch["mrp"],
-                        batch["discount_percent"],
-                    )
-                )
+                lines.append((item["product_id"], batch["id"], take, sp, batch["mrp"], batch["discount_percent"]))
                 total += sp * take
                 needed -= take
                 if needed == 0:
@@ -296,7 +263,7 @@ class OrderRepository:
             if needed > 0:
                 raise OutOfStock(item["name"])
 
-        if delivery_preference == "home":
+        if delivery_pref_value == DeliveryPreference.home:
             total += Decimal("30.00")
 
         cur.execute(
@@ -305,17 +272,10 @@ class OrderRepository:
                 user_id, status, address, total, payment_method,
                 delivery_preference, prescription_id
             )
-            VALUES (%s, 'pending', %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             RETURNING id
             """,
-            (
-                user_id,
-                Jsonb(address_snapshot),
-                total,
-                payment_method,
-                delivery_preference,
-                prescription_id,
-            ),
+            (user_id, OrderStatus.pending.value, Jsonb(address_snapshot), total, payment_method, delivery_pref_value, prescription_id),
         )
         order_id = cur.fetchone()["id"]
 
@@ -327,17 +287,7 @@ class OrderRepository:
             )
             VALUES (%s, %s, %s, %s, %s, %s, %s)
             """,
-            [
-                (order_id, product_id, batch_id, quantity, price, mrp, discount)
-                for (
-                    product_id,
-                    batch_id,
-                    quantity,
-                    price,
-                    mrp,
-                    discount,
-                ) in lines
-            ],
+            [(order_id, product_id, batch_id, quantity, price, mrp, discount) for (product_id, batch_id, quantity, price, mrp, discount) in lines],
         )
 
         cur.executemany(
@@ -347,29 +297,18 @@ class OrderRepository:
 
         return {"order_id": order_id, "total": total}
 
-    def place_order(self,user_id: int,address_id: int | None,payment_method: str,
-        delivery_preference: str | None = None,
-        prescription_id: int | None = None,
-    ) -> dict:
-        effective_preference = delivery_preference or (
-            "pickup" if payment_method == "pickup" else "home"
-        )
+    def place_order(self, user_id: int, address_id: int | None, payment_method: PaymentMethod | str, delivery_preference: DeliveryPreference | str | None = None, prescription_id: int | None = None) -> dict:
+        payment_value = payment_method.value if isinstance(payment_method, PaymentMethod) else payment_method
+        effective_preference = delivery_preference or DeliveryPreference.home
 
         # Everything below is one transaction: if anything raises, nothing is saved.
         with self.conn.transaction():
             with self.conn.cursor() as cur:
                 allow_rx = False
                 if prescription_id is not None:
-                    cur.execute(
-                        """
-                        SELECT status
-                        FROM prescriptions
-                        WHERE id = %s AND user_id = %s
-                        """,
-                        (prescription_id, user_id),
-                    )
+                    cur.execute("SELECT status FROM prescriptions WHERE id = %s AND user_id = %s", (prescription_id, user_id))
                     prescription = cur.fetchone()
-                    if prescription is None or prescription["status"] != "approved":
+                    if prescription is None or prescription["status"] != PrescriptionStatus.approved:
                         raise InvalidPrescription()
                     allow_rx = True
 
@@ -393,7 +332,7 @@ class OrderRepository:
                     user_id=user_id,
                     items=cart,
                     address_id=address_id,
-                    payment_method=payment_method,
+                    payment_method=payment_value,
                     delivery_preference=effective_preference,
                     prescription_id=prescription_id,
                     allow_rx=allow_rx,
@@ -403,8 +342,8 @@ class OrderRepository:
 
         return result
 
-    def list_orders(self, user_id: int, page: int = 1, page_size: int = 20) -> dict:
-        offset = (page - 1) * page_size
+    def list_orders(self, user_id: int, page: int | PaginationParams = 1, page_size: int = 20, *, pagination: PaginationParams | None = None) -> dict:
+        resolved = resolve_pagination(page, page_size, pagination)
         with self.conn.cursor() as cur:
             cur.execute(
                 """
@@ -414,17 +353,14 @@ class OrderRepository:
                 ORDER BY created_at DESC, id DESC
                 LIMIT %s OFFSET %s
                 """,
-                (user_id, page_size, offset),
+                (user_id, resolved.page_size, resolved.offset),
             )
             items = cur.fetchall()
 
-            cur.execute(
-                "SELECT COUNT(*) AS total FROM orders WHERE user_id = %s",
-                (user_id,),
-            )
+            cur.execute("SELECT COUNT(*) AS total FROM orders WHERE user_id = %s", (user_id,))
             total = cur.fetchone()["total"]
 
-        return {"items": items, "page": page, "page_size": page_size, "total": total}
+        return {"items": items, "page": resolved.page, "page_size": resolved.page_size, "total": total}
 
     def get_order(self, order_id: int, user_id: int):
         with self.conn.cursor() as cur:
@@ -456,8 +392,8 @@ class OrderRepository:
 
         return order
 
+    # Admin: ANY customer's order with the customer's details and its items.
     def get_order_admin(self, order_id: int):
-        """Admin: ANY customer's order with the customer's details and its items."""
         with self.conn.cursor() as cur:
             cur.execute(
                 """
@@ -493,8 +429,8 @@ class OrderRepository:
 
     # ---------- Admin dashboard ----------
 
+    # today / pending / revenue in ONE query (FILTER = a WHERE for a single aggregate).
     def get_dashboard_stats(self) -> dict:
-        """today / pending / revenue in ONE query (FILTER = a WHERE for a single aggregate)."""
         with self.conn.cursor() as cur:
             cur.execute(
                 """
@@ -510,9 +446,10 @@ class OrderRepository:
             )
             return cur.fetchone()
 
-    def list_all_orders(self, status: str | None = None, page: int = 1, page_size: int = 20) -> dict:
-        """Admin: orders of ALL customers, newest first. Optional status filter."""
-        offset = (page - 1) * page_size
+    # Admin: orders of ALL customers, newest first. Optional status filter.
+    def list_all_orders(self, status: OrderStatus | str | None = None, page: int | PaginationParams = 1, page_size: int = 20, *, pagination: PaginationParams | None = None) -> dict:
+        resolved = resolve_pagination(page, page_size, pagination)
+        status_value = status.value if isinstance(status, OrderStatus) else status
         with self.conn.cursor() as cur:
             cur.execute(
                 """
@@ -524,23 +461,23 @@ class OrderRepository:
                 ORDER BY o.created_at DESC, o.id DESC
                 LIMIT %s OFFSET %s
                 """,
-                (status, status, page_size, offset),
+                (status_value, status_value, resolved.page_size, resolved.offset),
             )
             items = cur.fetchall()
 
             cur.execute(
                 "SELECT COUNT(*) AS total FROM orders WHERE (%s::text IS NULL OR status = %s::text)",
-                (status, status),
+                (status_value, status_value),
             )
             total = cur.fetchone()["total"]
 
-        return {"items": items, "page": page, "page_size": page_size, "total": total}
+        return {"items": items, "page": resolved.page, "page_size": resolved.page_size, "total": total}
 
     # ---------- Status change / cancel ----------
 
+    # Put the quantity of every item of this order back into the batch it was taken from.
+    # Used by every cancel (admin and customer). Returns how many batches were updated.
     def restore_stock(self, order_id: int) -> int:
-        """Put the quantity of every item of this order back into the batch it was taken from.
-        Used by every cancel (admin and customer). Returns how many batches were updated."""
         with self.conn.cursor() as cur:
             cur.execute(
                 """
@@ -558,8 +495,9 @@ class OrderRepository:
             )
             return cur.rowcount
 
-    def update_order_status(self, order_id: int, new_status: str):
-        """Admin: change the status of any order. Cancelling also restores stock."""
+    # Admin: change the status of any order. Cancelling also restores stock.
+    def update_order_status(self, order_id: int, new_status: OrderStatus | str):
+        new_status_value = new_status.value if isinstance(new_status, OrderStatus) else new_status
         with self.conn.cursor() as cur:
             # Lock the order row so two people cannot change (or cancel) it at the same time.
             cur.execute("SELECT status FROM orders WHERE id = %s FOR UPDATE", (order_id,))
@@ -568,24 +506,18 @@ class OrderRepository:
                 return {"error": f"Order with ID {order_id} does not exist.", "status_code": 404}
 
             current = order["status"]
-            if not can_change_status(current, new_status):
-                return {
-                    "error": f"Cannot change order status from {current} to {new_status}.",
-                    "status_code": 409,
-                }
+            if not can_change_status(current, new_status_value):
+                return {"error": f"Cannot change order status from {current} to {new_status_value}.", "status_code": 409}
 
-            if new_status == "cancelled":
+            if new_status_value == OrderStatus.cancelled:
                 self.restore_stock(order_id)
-            cur.execute("UPDATE orders SET status = %s WHERE id = %s", (new_status, order_id))
-            return {"id": order_id, "status": new_status}
+            cur.execute("UPDATE orders SET status = %s WHERE id = %s", (new_status_value, order_id))
+            return {"id": order_id, "status": new_status_value}
 
+    # Customer: cancel their OWN order, only while it is still pending.
     def cancel_order(self, order_id: int, user_id: int):
-        """Customer: cancel their OWN order, only while it is still pending."""
         with self.conn.cursor() as cur:
-            cur.execute(
-                "SELECT status FROM orders WHERE id = %s AND user_id = %s FOR UPDATE",
-                (order_id, user_id),
-            )
+            cur.execute("SELECT status FROM orders WHERE id = %s AND user_id = %s FOR UPDATE", (order_id, user_id))
             order = cur.fetchone()
             if order is None:
                 return {"error": f"Order with ID {order_id} does not exist.", "status_code": 404}
@@ -596,5 +528,5 @@ class OrderRepository:
                 }
 
             self.restore_stock(order_id)
-            cur.execute("UPDATE orders SET status = 'cancelled' WHERE id = %s", (order_id,))
-            return {"id": order_id, "status": "cancelled"}
+            cur.execute("UPDATE orders SET status = %s WHERE id = %s", (OrderStatus.cancelled.value, order_id))
+            return {"id": order_id, "status": OrderStatus.cancelled.value}

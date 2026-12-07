@@ -1,22 +1,24 @@
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 from uuid import uuid4
 
 import psycopg
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Path as PathParameter, Query, Response, UploadFile, status
-
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import ValidationError
 
-from database import get_db
-from features.auth.auth_repo import get_current_user, require_admin
-from features.orders.order_repo import  AddressNotFound, MissingBatchPrice, OutOfStock
-
+from features.auth.auth_repo import require_admin
+from features.orders.order_repo import AddressNotFound, MissingBatchPrice, OutOfStock
 from features.orders.prescription_model import (
+    AdminPrescriptionListOut,
     AdminPrescriptionResponse,
     AdminPrescriptionReview,
     ConfirmPrescriptionOrder,
+    ConfirmPrescriptionOrderOut,
     CustomerPrescription,
+    CustomerPrescriptionListOut,
     MAX_PRESCRIPTION_SIZE,
+    PrescriptionStatus,
+    PrescriptionUploadOut,
 )
 from features.orders.prescription_repo import PrescriptionRepository
 from features.orders.storage_service import (
@@ -25,45 +27,25 @@ from features.orders.storage_service import (
     fetch_prescription_file,
     upload_prescription_file,
 )
-
-router = APIRouter(prefix="/prescriptions", tags=["prescriptions"])
-admin_router = APIRouter(
-    prefix="/admin",
-    tags=["admin-prescriptions"],
-    dependencies=[Depends(require_admin)],
+from shared.deps import (
+    AdminUser,
+    CurrentUserId,
+    PaginationDep,
+    PositivePathId,
+    VerifiedIdentity,
+    get_verified_user_id,
+    unwrap_result,
 )
 
-
-def get_prescription_repo(conn=Depends(get_db)) -> PrescriptionRepository:
-    """Provide a request-scoped PrescriptionRepository backed by the DB pool."""
-    return PrescriptionRepository(conn)
-
-
-def get_verified_identity(user=Depends(get_current_user),repo: PrescriptionRepository = Depends(get_prescription_repo),) -> tuple[int, str]:
-    """Resolve (user_id, role) for the authenticated user or raise 401."""
-    user_id, user_role = repo.get_user_identity(user["sub"])
-    if user_id is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Authenticated user no longer exists.",
-        )
-    return user_id, user_role
+router = APIRouter(prefix="/prescriptions", tags=["prescriptions"], dependencies=[Depends(get_verified_user_id)])
+admin_router = APIRouter(prefix="/admin", tags=["admin-prescriptions"], dependencies=[Depends(require_admin)])
+PrescriptionRepoDep = Annotated[PrescriptionRepository, Depends()]
 
 
-def get_verified_user_id(identity: tuple[int, str] = Depends(get_verified_identity),) -> int:
-    """Extract only user_id from the request-cached verified identity."""
-    return identity[0]
-
-
-RepoDep = Annotated[PrescriptionRepository, Depends(get_prescription_repo)]
-IdentityDep = Annotated[tuple[int, str], Depends(get_verified_identity)]
-UserIdDep = Annotated[int, Depends(get_verified_user_id)]
-
-
-@router.post("", status_code=status.HTTP_201_CREATED)
+@router.post("", status_code=status.HTTP_201_CREATED, response_model=PrescriptionUploadOut)
 async def upload_prescription(
-    user_id: UserIdDep,
-    repo: RepoDep,
+    user_id: CurrentUserId,
+    repo: PrescriptionRepoDep,
     patient_name: Annotated[str, Form(min_length=1, max_length=100)],
     contact_number: Annotated[str, Form(min_length=10, max_length=15)],
     notes: Annotated[str | None, Form(max_length=500)] = None,
@@ -83,17 +65,11 @@ async def upload_prescription(
     try:
         CustomerPrescription(image=image)
     except ValidationError as exc:
-        raise HTTPException(
-            status_code=422,
-            detail=exc.errors(include_input=False, include_context=False),
-        ) from exc
+        raise HTTPException(status_code=422, detail=exc.errors(include_input=False, include_context=False)) from exc
 
     content = await image.read(MAX_PRESCRIPTION_SIZE + 1)
     if len(content) > MAX_PRESCRIPTION_SIZE:
-        raise HTTPException(
-            status_code=413,
-            detail="Prescription image must not exceed 5 MB",
-        )
+        raise HTTPException(status_code=413, detail="Prescription image must not exceed 5 MB")
 
     try:
         CustomerPrescription.validate_image_content(content, image.filename or "")
@@ -103,16 +79,9 @@ async def upload_prescription(
     extension = Path(image.filename or "").suffix.lower()
     file_name = f"{uuid4().hex}{extension}"
     try:
-        file_path = upload_prescription_file(
-            file_name,
-            content,
-            image.content_type or "application/octet-stream",
-        )
+        file_path = upload_prescription_file(file_name, content, image.content_type or "application/octet-stream")
     except StorageError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
-        ) from exc
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(exc)) from exc
 
     try:
         prescription = repo.create_prescription(
@@ -126,23 +95,16 @@ async def upload_prescription(
         delete_prescription_file(file_path)
         raise
 
-    return {
-        "message": "Prescription uploaded successfully",
-        "prescription": prescription,
-    }
+    return {"message": "Prescription uploaded successfully", "prescription": prescription}
 
 
-@router.get("")
-def list_my_prescriptions(user_id: UserIdDep, repo: RepoDep):
+@router.get("", response_model=CustomerPrescriptionListOut)
+def list_my_prescriptions(user_id: CurrentUserId, repo: PrescriptionRepoDep):
     return {"items": repo.list_customer_prescriptions(user_id)}
 
 
 @router.get("/{prescription_id}/file")
-def get_prescription_file(
-    identity: IdentityDep,
-    repo: RepoDep,
-    prescription_id: int = PathParameter(ge=1),
-):
+def get_prescription_file(prescription_id: PositivePathId, identity: VerifiedIdentity, repo: PrescriptionRepoDep):
     user_id, user_role = identity
 
     record = repo.get_prescription_file_info(prescription_id)
@@ -152,108 +114,62 @@ def get_prescription_file(
     is_owner = record["user_id"] == user_id
     is_staff = user_role in ("admin", "pharmacist")
     if not is_owner and not is_staff:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not authorized to access this prescription file",
-        )
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not authorized to access this prescription file")
 
     try:
         content, content_type = fetch_prescription_file(record["file_path"])
     except StorageError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    return Response(
-        content=content,
-        media_type=content_type,
-        headers={"Cache-Control": "private, no-store"},
-    )
+    return Response(content=content, media_type=content_type, headers={"Cache-Control": "private, no-store"})
 
 
-@router.post("/{prescription_id}/confirm-order", status_code=status.HTTP_201_CREATED)
+@router.post("/{prescription_id}/confirm-order", status_code=status.HTTP_201_CREATED, response_model=ConfirmPrescriptionOrderOut)
 def confirm_prescription_order(
+    prescription_id: PositivePathId,
     payload: ConfirmPrescriptionOrder,
-    user_id: UserIdDep,
-    repo: RepoDep,
-    prescription_id: int = PathParameter(ge=1),
+    user_id: CurrentUserId,
+    repo: PrescriptionRepoDep,
 ):
     try:
-        result = repo.confirm_prescription_order(
-            prescription_id,
-            user_id,
-            payload,
-        )
+        result = repo.confirm_prescription_order(prescription_id, user_id, payload)
     except AddressNotFound:
         raise HTTPException(status_code=404, detail="Address not found")
     except OutOfStock as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Not enough stock for {exc.product_name}",
-        )
+        raise HTTPException(status_code=409, detail=f"Not enough stock for {exc.product_name}")
     except MissingBatchPrice as exc:
-        raise HTTPException(
-            status_code=409,
-            detail=f"Batch price is not set for {exc.product_name}",
-        )
+        raise HTTPException(status_code=409, detail=f"Batch price is not set for {exc.product_name}")
 
-    if "error" in result:
-        raise HTTPException(
-            status_code=result["status_code"],
-            detail=result["error"],
-        )
-    return result
+    return unwrap_result(result)
 
 
-@router.patch(
-    "/{prescription_id}/review",
-    response_model=AdminPrescriptionResponse,
-)
+@router.patch("/{prescription_id}/review", response_model=AdminPrescriptionResponse)
 def review_prescription(
+    prescription_id: PositivePathId,
     review: AdminPrescriptionReview,
-    repo: RepoDep,
-    prescription_id: int = PathParameter(ge=1),
-    admin=Depends(require_admin),
+    repo: PrescriptionRepoDep,
+    admin: AdminUser,
 ):
-    result = repo.review_prescription(
-        prescription_id,
-        admin["sub"],
-        review,
-    )
-    if "error" in result:
-        raise HTTPException(
-            status_code=result["status_code"],
-            detail=result["error"],
-        )
-    return result
+    return unwrap_result(repo.review_prescription(prescription_id, admin["sub"], review))
 
 
-@admin_router.get("/prescriptions")
+@admin_router.get("/prescriptions", response_model=AdminPrescriptionListOut)
 def admin_list_prescriptions(
-    repo: RepoDep,
-    status_filter: Literal[
-        "pending",
-        "approved",
-        "awaiting_customer_confirmation",
-        "rejected",
-    ]
-    | None = Query(None, alias="status"),
-    page: int = Query(1, ge=1),
-    page_size: int = Query(50, ge=1, le=100),
+    pagination: PaginationDep,
+    repo: PrescriptionRepoDep,
+    status_filter: PrescriptionStatus | None = Query(None, alias="status"),
 ):
     return repo.list_admin_prescriptions(
-        status_filter=status_filter,
-        page=page,
-        page_size=page_size,
+        status_filter=status_filter.value if status_filter else None,
+        pagination=pagination,
     )
 
 
-@admin_router.patch(
-    "/prescriptions/{prescription_id}/review",
-    response_model=AdminPrescriptionResponse,
-)
+@admin_router.patch("/prescriptions/{prescription_id}/review", response_model=AdminPrescriptionResponse)
 def admin_review_prescription(
+    prescription_id: PositivePathId,
     review: AdminPrescriptionReview,
-    repo: RepoDep,
-    prescription_id: int = PathParameter(ge=1),
-    admin=Depends(require_admin),
+    repo: PrescriptionRepoDep,
+    admin: AdminUser,
 ):
-    return review_prescription(review, repo, prescription_id, admin)
+    return review_prescription(prescription_id, review, repo, admin)
