@@ -1,3 +1,8 @@
+from typing import Annotated
+
+from fastapi import Depends
+
+from shared.deps import DbConn, PaginationParams
 from shared.pricing import selling_price
 # ============================================================================= #
 #                         Constants & Helpers                                   #
@@ -30,15 +35,25 @@ STOCK_ALERT_THRESHOLDS = {
     "Inhaler": 3, "Lotion": 3, "Other": 3,
 }
 
+def _resolve_pagination(page: int | PaginationParams = 1, page_size: int = 20, pagination: PaginationParams | None = None) -> PaginationParams:
+    # Support both FastAPI PaginationParams dependencies and direct (page, page_size) calls.
+    if pagination is not None:
+        return pagination
+    if isinstance(page, PaginationParams):
+        return page
+    return PaginationParams(page=max(1, page), page_size=max(1, min(100, page_size)))
+
+
 # ============================================================================= #
 #                         Query Builder (Lists & Search)                        #
 # ============================================================================= #
 class ProductQueryBuilder:
-    def __init__(self, conn, page: int = 1, page_size: int = 20):
+    def __init__(self, conn, page: int = 1, page_size: int = 20, pagination: PaginationParams | None = None):
         self.conn = conn
-        self.page = max(1, page)
-        self.page_size = max(1, min(100, page_size))
-        self.offset = (self.page - 1) * self.page_size
+        resolved = _resolve_pagination(page, page_size, pagination)
+        self.page = resolved.page
+        self.page_size = resolved.page_size
+        self.offset = resolved.offset
         
         self._mode = "admin" # Default mode
         self._is_customer_query = False
@@ -179,8 +194,8 @@ class ProductQueryBuilder:
 #                         Product Read Repository                               #
 # ============================================================================= #
 class ReadProductOperation:
-    """Main read repository operations for products."""
-    def __init__(self, conn):
+    # Main read repository operations for products.
+    def __init__(self, conn: DbConn):
         self.conn = conn
 
     def get_counts(self):
@@ -252,16 +267,16 @@ class ReadProductOperation:
 
         return product
 
-    def list_products(self, page: int = 1, page_size: int = 20, is_customer: bool = False):
-        builder = ProductQueryBuilder(self.conn, page=page, page_size=page_size)
+    def list_products(self, page: int = 1, page_size: int = 20, is_customer: bool = False, pagination: PaginationParams | None = None):
+        builder = ProductQueryBuilder(self.conn, page=page, page_size=page_size, pagination=pagination)
         if is_customer:
             builder.for_customer()
         else:
             builder.for_admin()
         return builder.execute()
 
-    def search_products(self, search_term: str, page: int = 1, page_size: int = 20, is_customer: bool = False):
-        builder = ProductQueryBuilder(self.conn, page=page, page_size=page_size)
+    def search_products(self, search_term: str, page: int = 1, page_size: int = 20, is_customer: bool = False, pagination: PaginationParams | None = None):
+        builder = ProductQueryBuilder(self.conn, page=page, page_size=page_size, pagination=pagination)
         if is_customer:
             builder.for_customer()
         else:
@@ -299,9 +314,11 @@ class ReadProductOperation:
             """, threshold_params)
             return cur.fetchall()
 
-    def list_expiry(self, *, expired: bool, within_days: int = 90, page: int = 1, page_size: int = 20):
-        page_size = min(page_size, 100)
-        offset = (page - 1) * page_size
+    def list_expiry(self, *, expired: bool, within_days: int = 90, page: int = 1, page_size: int = 20, pagination: PaginationParams | None = None):
+        resolved = _resolve_pagination(page, page_size, pagination)
+        page = resolved.page
+        page_size = resolved.page_size
+        offset = resolved.offset
         if expired:
             cond = "b.expiry_date < CURRENT_DATE"
             params = ()
@@ -336,7 +353,7 @@ class ReadProductOperation:
     # ============================================================================= #
 
     def suggest_catalog_medicines(self, query: str, limit: int = 5):
-        """Returns matching 5 items from medicine_catalog using text_pattern_ops prefix search."""
+        # Returns up to `limit` matching items from medicine_catalog using text_pattern_ops prefix search.
         clean_query = query.strip()
         if not clean_query:
             return []
@@ -356,4 +373,7 @@ class ReadProductOperation:
                 LIMIT %s
             """, (prefix_pattern, prefix_pattern, contains_pattern, prefix_pattern, limit))
             return cur.fetchall()
+
+
+ProductReadsDep = Annotated[ReadProductOperation, Depends()]
 

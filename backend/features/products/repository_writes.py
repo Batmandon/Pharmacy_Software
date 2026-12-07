@@ -1,6 +1,9 @@
-from typing import Literal
+from enum import Enum
+from typing import Annotated, Literal
+from fastapi import Depends
 from pydantic import BaseModel, ValidationError
 
+from shared.deps import DbConn
 from shared.signature import make_signature
 from features.products.schemas import (
     AddProduct,
@@ -46,7 +49,7 @@ ENTITY_LABELS = {
 }
 
 class CrudProductOperation:
-    def __init__(self, conn):
+    def __init__(self, conn: DbConn):
         self.conn = conn
 
     # ============================================================================= #
@@ -72,9 +75,9 @@ class CrudProductOperation:
                     product.category_id,
                     product.brand_id,
                     product.name,
-                    product.form,
+                    product.form.value,
                     product.pack_size,
-                    product.schedule,
+                    product.schedule.value,
                     product.gst_percent,
                     product.hsn_code,
                     product.storage_condition,
@@ -83,7 +86,7 @@ class CrudProductOperation:
                     product.dosage_information,
                     product.image_url,
                     make_signature(
-                        product.name, product.form, product.pack_size,
+                        product.name, product.form.value, product.pack_size,
                         [(s.salt_id, s.strength) for s in product.salts],
                     ),
                 )
@@ -94,7 +97,7 @@ class CrudProductOperation:
 
     def update_product(self, product_id: int, product: UpdateProduct):
         sent = product.model_fields_set
-        changes = product.model_dump(exclude_unset=True, exclude={"salts"})
+        changes = {k: (v.value if isinstance(v, Enum) else v) for k, v in product.model_dump(exclude_unset=True, exclude={"salts"}).items()}
         with self.conn.cursor() as cur:
             cur.execute(
                 "SELECT name, form, pack_size FROM products WHERE id = %s FOR UPDATE",
@@ -102,7 +105,7 @@ class CrudProductOperation:
             )
             current = cur.fetchone()
             if current is None:
-                return {"error": f"Product with ID {product_id} does not exist."}
+                return {"error": f"Product with ID {product_id} does not exist.", "status_code": 404}
 
             # the signature depends on name, form, pack size and salts: rebuild it when one of them changes
             if sent & {"name", "form", "pack_size", "salts"}:
@@ -143,7 +146,7 @@ class CrudProductOperation:
                 (product_id,)
             )
             if cur.rowcount == 0:
-                return {"error": f"Product with ID {product_id} does not exist."}
+                return {"error": f"Product with ID {product_id} does not exist.", "status_code": 404}
             return {"deleted": True}
 
     # ============================================================================= #
@@ -423,4 +426,7 @@ class CrudProductOperation:
                     "status_code": 404,
                 }
         return None
+
+
+ProductWritesDep = Annotated[CrudProductOperation, Depends()]
 
