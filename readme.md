@@ -21,7 +21,9 @@ dashboard backed by a FastAPI API and PostgreSQL database.
 - Manage products, batches, suppliers, categories, brands, and manufacturers.
 - Review low-stock, expiring, and expired inventory from the admin dashboard.
 - Manage customer orders and their statuses.
-
+- Customer can now upload their prescriptions and admin will review it and can decide what to do.
+- Admin can fill up Add product from via suggestion.
+- Admin can fill up form via scanning bar code of medicines. less manually fill up work
 ## Project structure
 
 ```text
