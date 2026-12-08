@@ -32,10 +32,10 @@
             <div class="footer-col">
                 <h3 class="footer-heading">Policies</h3>
                 <ul class="footer-links">
-                    <li><a href="#"><i class="fa-solid fa-angle-right"></i> Privacy Policy</a></li>
-                    <li><a href="#"><i class="fa-solid fa-angle-right"></i> Terms of Service</a></li>
-                    <li><a href="#"><i class="fa-solid fa-angle-right"></i> Return &amp; Refund Policy</a></li>
-                    <li><a href="#"><i class="fa-solid fa-angle-right"></i> Shipping Information</a></li>
+                    <li><a href="#policy-privacy" data-policy="privacy"><i class="fa-solid fa-angle-right"></i> Privacy Policy</a></li>
+                    <li><a href="#policy-terms" data-policy="terms"><i class="fa-solid fa-angle-right"></i> Terms of Service</a></li>
+                    <li><a href="#policy-refund" data-policy="refund"><i class="fa-solid fa-angle-right"></i> Return &amp; Refund Policy</a></li>
+                    <li><a href="#policy-shipping" data-policy="shipping"><i class="fa-solid fa-angle-right"></i> Shipping Information</a></li>
                 </ul>
             </div>
 
@@ -57,3 +57,18 @@
         </div>
     </div>
 </footer>
+
+<dialog id="policy-dialog" class="dialog" aria-labelledby="policy-dialog-title">
+    <div class="dialog-body">
+        <div class="dialog-head">
+            <h3 id="policy-dialog-title">Policy</h3>
+            <button type="button" class="btn btn-ghost btn-sm" data-policy-close aria-label="Close">
+                <i class="fa-solid fa-xmark" aria-hidden="true"></i>
+            </button>
+        </div>
+        <ul id="policy-dialog-list" class="policy-list"></ul>
+        <div class="dialog-actions">
+            <button type="button" class="btn btn-primary btn-sm" data-policy-close>Close</button>
+        </div>
+    </div>
+</dialog>
