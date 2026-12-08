@@ -94,9 +94,13 @@ class AdminPrescriptionReview(StrictModel):
 
     @model_validator(mode="after")
     def validate_review(self):
+        # Reject status par reject_reason zaroori hai aur medicines/items empty hone chahiye;
+        # approve/confirmation par kam se kam 1 unique medicine aur confirmation ke liye pharmacist_note zaroori hai.
         if self.status == PrescriptionStatus.rejected:
             if not self.reject_reason:
                 raise ValueError("reject_reason is required when rejecting a prescription")
+            if self.items:
+                raise ValueError("items must be empty when rejecting a prescription")
             return self
 
         if self.reject_reason is not None:

@@ -535,9 +535,9 @@ function renderPrescriptionCard(prescription) {
     card.append(noteBox);
   }
 
-  // Attached items
+  // Attached items (rejected prescriptions par medicine table kabhi show nahi karte)
   const items = Array.isArray(prescription.items) ? prescription.items : [];
-  if (items.length > 0) {
+  if (statusKey !== "rejected" && items.length > 0) {
     card.append(buildItemsTable(items, prescription.total_amount ?? prescription.total));
   }
 

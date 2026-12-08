@@ -149,14 +149,16 @@ class PrescriptionRepository:
                     if missing_ids:
                         return {"error": f"Product with ID {missing_ids[0]} does not exist.", "status_code": 404}
 
+                # Reject hone par purani medicines delete hoti hain aur koi nayi medicine insert/return nahi hoti.
+                items_to_save = [] if status_value == PrescriptionStatus.rejected.value else review.items
                 cur.execute("DELETE FROM prescription_items WHERE prescription_id = %s", (prescription_id,))
-                if review.items:
+                if items_to_save:
                     cur.executemany(
                         """
                         INSERT INTO prescription_items (prescription_id, product_id, quantity)
                         VALUES (%s, %s, %s)
                         """,
-                        [(prescription_id, item.product_id, item.quantity) for item in review.items],
+                        [(prescription_id, item.product_id, item.quantity) for item in items_to_save],
                     )
 
                 cur.execute(
@@ -174,7 +176,7 @@ class PrescriptionRepository:
                     (status_value, reviewer["id"], review.reject_reason, review.pharmacist_note, prescription_id),
                 )
                 result = cur.fetchone()
-                result["items"] = [{"product_id": item.product_id, "quantity": item.quantity} for item in review.items]
+                result["items"] = [{"product_id": item.product_id, "quantity": item.quantity} for item in items_to_save]
                 return result
 
     def confirm_prescription_order(self, prescription_id: int, user_id: int, payload: ConfirmPrescriptionOrder) -> dict:

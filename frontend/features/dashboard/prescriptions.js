@@ -494,14 +494,17 @@ async function handleReviewSubmit(event) {
     return;
   }
 
+  // Reject status par medicines empty bhejte hain taaki koi medicine customer tak na jaaye.
   const payload = {
     status: statusValue,
-    items: rxState.selectedItems.map(function serializeItem(item) {
-      return {
-        product_id: item.product_id,
-        quantity: item.quantity,
-      };
-    }),
+    items: statusValue === "rejected"
+      ? []
+      : rxState.selectedItems.map(function serializeItem(item) {
+          return {
+            product_id: item.product_id,
+            quantity: item.quantity,
+          };
+        }),
   };
 
   if (statusValue === "rejected") {
