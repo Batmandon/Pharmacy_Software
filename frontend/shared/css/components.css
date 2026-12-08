@@ -553,6 +553,8 @@
   border-radius: var(--radius-xl, 1rem);
   padding: 0;
   width: min(600px, 94vw);
+  min-width: 0;
+  max-width: 94vw;
   max-height: 90vh;
   margin: auto;
   color: var(--color-text-main, #0f1b2d);
@@ -598,6 +600,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 0.75rem;
   margin-bottom: 1rem;
 }
 
@@ -608,6 +612,8 @@
 
 .dialog-body {
   padding: 1.5rem;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .dialog-small h3 {
@@ -617,9 +623,25 @@
 .dialog-actions {
   display: flex;
   justify-content: flex-end;
+  flex-wrap: wrap;
   gap: 0.625rem;
   margin-top: 1.25rem;
   padding-top: 0.5rem;
+}
+
+@media (max-width: 560px) {
+  .dialog {
+    width: min(600px, calc(100% - 1rem));
+    max-width: calc(100% - 1rem);
+    max-height: 92dvh;
+  }
+  .dialog-wide {
+    width: min(760px, calc(100% - 1rem));
+    max-width: calc(100% - 1rem);
+  }
+  .dialog-body {
+    padding: 1rem;
+  }
 }
 
 @keyframes dialog-static-pulse {
@@ -656,7 +678,8 @@
   transition: opacity var(--transition-normal, 200ms ease),
               transform var(--transition-normal, 200ms ease);
   z-index: var(--z-toast, 1060);
-  white-space: nowrap;
+  max-width: calc(100vw - 2rem);
+  text-align: center;
 }
 
 .toast.show {

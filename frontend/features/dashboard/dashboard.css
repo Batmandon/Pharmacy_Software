@@ -7,9 +7,10 @@
 /* ==================== ADMIN LAYOUT ==================== */
 .admin {
   display: grid;
-  grid-template-columns: 280px 1fr;
+  grid-template-columns: 280px minmax(0, 1fr);
   min-height: 100vh;
   width: 100%;
+  max-width: 100%;
 }
 
 /* ==================== SIDEBAR ==================== */
@@ -105,7 +106,13 @@ a.nav-item {
 .main {
   padding: 28px 28px 60px;
   min-width: 0;
-  max-width: 100vw;
+  max-width: 100%;
+}
+
+.panel,
+.card {
+  min-width: 0;
+  max-width: 100%;
 }
 
 .topbar {
@@ -174,7 +181,10 @@ a.nav-item {
 }
 
 .table-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border-radius: var(--radius-md, 0.5rem);
 }
 
@@ -287,6 +297,8 @@ a.nav-item {
 
 .input {
   width: 100%;
+  max-width: 100%;
+  min-width: 0;
   padding: 10px 12px;
   border: 1.5px solid var(--color-border, #dde5ec);
   border-radius: var(--radius-md, 0.5rem);
@@ -336,6 +348,7 @@ textarea.input {
 
 .field {
   margin-bottom: 14px;
+  min-width: 0;
 }
 
 .autocomplete-field {
@@ -455,13 +468,13 @@ textarea.input {
 
 .grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 14px;
 }
 
 .grid-3 {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -470,6 +483,8 @@ fieldset {
   border-radius: var(--radius-lg, 0.75rem);
   padding: 16px 16px 4px;
   margin-bottom: 16px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 legend {
@@ -487,9 +502,10 @@ legend {
 
 .salt-row {
   display: grid;
-  grid-template-columns: 1fr 140px 34px 34px;
+  grid-template-columns: minmax(0, 1fr) 140px 34px 34px;
   gap: 8px;
   align-items: center;
+  min-width: 0;
 }
 
 /* ==================== BATCH ACCORDIONS ==================== */
@@ -719,11 +735,15 @@ legend {
 
 @media (max-width: 900px) {
   .admin {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-x: hidden;
   }
   .sidebar {
     position: static;
     height: auto;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     flex-direction: row;
     align-items: center;
     flex-wrap: wrap;
@@ -731,15 +751,20 @@ legend {
     padding: 14px 16px;
   }
   .nav {
-    grid-auto-flow: column;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .nav-item {
+    width: auto;
     padding: 9px 12px;
   }
   .nav-bottom {
     margin-top: 0;
     margin-left: auto;
-    grid-auto-flow: column;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
   }
   .nav-bottom .nav-item {
     width: auto;
@@ -768,23 +793,57 @@ legend {
   }
   .toolbar {
     flex-direction: column;
+    align-items: stretch;
   }
+  .toolbar .input,
   .toolbar .select {
-    flex: 1 1 auto;
+    flex: 0 0 auto;
+    width: 100%;
+  }
+  .pager {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  #product-dialog,
+  #batch-dialog {
+    width: calc(100% - 1rem);
+    max-width: calc(100% - 1rem);
+  }
+  .card {
+    padding: 14px;
+  }
+  .dialog-head-actions {
+    flex-wrap: wrap;
+    max-width: 100%;
+  }
+  fieldset {
+    padding: 12px 12px 4px;
   }
   .grid-2,
   .grid-3,
   .detail-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .salt-row {
-    grid-template-columns: 1fr 100px 34px;
+    grid-template-columns: minmax(0, 1fr) 34px 34px;
+  }
+  .salt-row > [data-f="salt-name"] {
+    grid-column: 1 / -1;
   }
   .tile-value {
     font-size: 1.5rem;
   }
   .table {
-    min-width: 560px;
+    min-width: 0;
+    width: 100%;
+    font-size: 0.82rem;
+  }
+  .table th,
+  .table td {
+    padding: 8px 6px;
+  }
+  .table .actions {
+    white-space: normal;
   }
 }
 
@@ -901,6 +960,22 @@ legend {
 
 @media (max-width: 780px) {
   .rx-review-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rx-review-layout > * {
+    min-width: 0;
+  }
+}
+
+@media (max-width: 560px) {
+  #rx-review-dialog {
+    width: calc(100% - 1rem);
+    max-width: calc(100% - 1rem);
+  }
+  .rx-selected-row {
+    grid-template-columns: minmax(0, 1fr) 72px 32px;
+  }
+  .rx-selected-name {
+    grid-column: 1 / -1;
   }
 }

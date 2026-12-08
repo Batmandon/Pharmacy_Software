@@ -1,6 +1,6 @@
 from features.auth.auth_repo import get_user
 from features.orders.order_model import DeliveryPreference
-from features.orders.order_repo import OrderRepository, resolve_pagination
+from features.orders.order_repo import OrderRepository
 from features.orders.prescription_model import (
     AdminPrescriptionReview,
     ConfirmPrescriptionOrder,
@@ -8,6 +8,7 @@ from features.orders.prescription_model import (
     PrescriptionStatus,
 )
 from shared.deps import DbConn, PaginationParams
+from shared.pagination import paginate_query
 from shared.pricing import selling_price
 
 
@@ -111,43 +112,22 @@ class PrescriptionRepository:
             return cur.fetchone()
 
     def list_admin_prescriptions(self, status_filter: PrescriptionStatus | str | None = None, page: int | PaginationParams = 1, page_size: int = 50, *, pagination: PaginationParams | None = None) -> dict:
-        resolved = resolve_pagination(page, page_size, pagination)
+        # Admin ke liye prescriptions shared paginate_query se fetch karta hai aur phir unke items attach karta hai.
         status_value = status_filter.value if isinstance(status_filter, PrescriptionStatus) else status_filter
+        result = paginate_query(
+            self.conn,
+            select_sql="SELECT p.id, u.email AS customer_email, p.patient_name, p.contact_number, p.notes, p.status, p.pharmacist_note, p.reject_reason, p.reviewed_by, p.reviewed_at, p.created_at",
+            from_where_sql="FROM prescriptions p JOIN users u ON u.id = p.user_id WHERE (%s::text IS NULL OR p.status = %s::text)",
+            order_by_sql="p.created_at DESC, p.id DESC",
+            params=(status_value, status_value),
+            page=page,
+            page_size=page_size,
+            pagination=pagination,
+            count_sql="SELECT COUNT(*) AS total FROM prescriptions WHERE (%s::text IS NULL OR status = %s::text)",
+        )
         with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT p.id,
-                       u.email AS customer_email,
-                       p.patient_name,
-                       p.contact_number,
-                       p.notes,
-                       p.status,
-                       p.pharmacist_note,
-                       p.reject_reason,
-                       p.reviewed_by,
-                       p.reviewed_at,
-                       p.created_at
-                FROM prescriptions p
-                JOIN users u ON u.id = p.user_id
-                WHERE (%s::text IS NULL OR p.status = %s::text)
-                ORDER BY p.created_at DESC, p.id DESC
-                LIMIT %s OFFSET %s
-                """,
-                (status_value, status_value, resolved.page_size, resolved.offset),
-            )
-            items = self._attach_items(cur, cur.fetchall())
-
-            cur.execute(
-                """
-                SELECT COUNT(*) AS total
-                FROM prescriptions
-                WHERE (%s::text IS NULL OR status = %s::text)
-                """,
-                (status_value, status_value),
-            )
-            total = cur.fetchone()["total"]
-
-        return {"items": items, "page": resolved.page, "page_size": resolved.page_size, "total": total}
+            result["items"] = self._attach_items(cur, result["items"])
+        return result
 
     def review_prescription(self, prescription_id: int, reviewer_email: str, review: AdminPrescriptionReview):
         status_value = review.status.value if isinstance(review.status, PrescriptionStatus) else review.status

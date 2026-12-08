@@ -79,7 +79,7 @@
   max-width: 62rem;
   margin: 0 auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 2.5rem;
   align-items: start;
 }
@@ -89,6 +89,7 @@
   display: flex;
   flex-direction: column;
   gap: 1rem;
+  min-width: 0;
 }
 
 .rx-dropzone {
@@ -152,6 +153,8 @@
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 0.75rem;
+  min-width: 0;
 }
 
 .rx-file-item[hidden] {
@@ -162,11 +165,14 @@
   display: flex;
   align-items: center;
   gap: 0.75rem;
+  flex: 1;
+  min-width: 0;
 }
 
 .rx-file-thumb {
   width: 2.25rem;
   height: 2.25rem;
+  flex-shrink: 0;
   background-color: var(--color-border, #dde5ec);
   border-radius: var(--radius-sm, 0.375rem);
   display: flex;
@@ -180,6 +186,9 @@
   font-size: var(--font-size-sm, 0.875rem);
   font-weight: var(--font-weight-semibold, 600);
   color: var(--color-secondary, #0f1b2d);
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .rx-file-actions {
@@ -212,6 +221,7 @@
 .rx-form-column {
   display: flex;
   flex-direction: column;
+  min-width: 0;
 }
 
 .rx-form-title {
@@ -338,7 +348,7 @@
 /* ==================== RESPONSIVE ==================== */
 @media (max-width: 52rem) {
   .rx-upload-container {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 2rem;
   }
 }
@@ -346,6 +356,20 @@
 @media (max-width: 40rem) {
   .rx-header-banner {
     padding: 2rem 1rem 1.75rem;
+  }
+  .rx-upload-section {
+    padding: 1.75rem 1rem;
+  }
+  .rx-list-section {
+    padding: 1.75rem 1rem 3rem;
+  }
+  .rx-dropzone {
+    height: auto;
+    min-height: 12rem;
+    padding: 1.25rem 1rem;
+  }
+  .rx-card {
+    padding: 1rem;
   }
   .rx-steps-bar {
     gap: 0.4rem;
@@ -480,6 +504,8 @@
   display: flex;
   flex-direction: column;
   gap: 1rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .rx-card-head {
@@ -615,7 +641,7 @@
 
 .rx-confirm-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
   gap: 0.9rem;
 }
 
@@ -623,6 +649,7 @@
   display: flex;
   flex-direction: column;
   gap: 0.35rem;
+  min-width: 0;
 }
 
 .rx-confirm-field[hidden] {
@@ -636,6 +663,8 @@
 }
 
 .rx-confirm-field select {
+  width: 100%;
+  max-width: 100%;
   padding: 0.55rem 0.75rem;
   border: 1.5px solid var(--color-border, #dde5ec);
   border-radius: var(--radius-md, 0.5rem);

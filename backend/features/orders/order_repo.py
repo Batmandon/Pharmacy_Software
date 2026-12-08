@@ -6,6 +6,7 @@ from features.orders.order_model import DeliveryPreference, OrderStatus, Payment
 from features.orders.prescription_model import PrescriptionStatus
 from features.products.repository_reads import strength_label
 from shared.deps import DbConn, PaginationParams
+from shared.pagination import paginate_query
 from shared.pricing import selling_price
 
 # Schedules that need a prescription. Orders with these are blocked unless covered by an approved prescription.
@@ -27,14 +28,6 @@ ADMIN_CANCELLABLE = {
     OrderStatus.shipped,
 }
 CUSTOMER_CANCELLABLE = {OrderStatus.pending}
-
-
-def resolve_pagination(page: int | PaginationParams, page_size: int, pagination: PaginationParams | None) -> PaginationParams:
-    if pagination is not None:
-        return pagination
-    if isinstance(page, PaginationParams):
-        return page
-    return PaginationParams(page=page, page_size=page_size)
 
 
 def can_change_status(current: str, new: str) -> bool:
@@ -343,24 +336,17 @@ class OrderRepository:
         return result
 
     def list_orders(self, user_id: int, page: int | PaginationParams = 1, page_size: int = 20, *, pagination: PaginationParams | None = None) -> dict:
-        resolved = resolve_pagination(page, page_size, pagination)
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, status, total, payment_method, created_at
-                FROM orders
-                WHERE user_id = %s
-                ORDER BY created_at DESC, id DESC
-                LIMIT %s OFFSET %s
-                """,
-                (user_id, resolved.page_size, resolved.offset),
-            )
-            items = cur.fetchall()
-
-            cur.execute("SELECT COUNT(*) AS total FROM orders WHERE user_id = %s", (user_id,))
-            total = cur.fetchone()["total"]
-
-        return {"items": items, "page": resolved.page, "page_size": resolved.page_size, "total": total}
+        # User ke orders ko shared paginate_query helper se newest-first fetch karta hai.
+        return paginate_query(
+            self.conn,
+            select_sql="SELECT id, status, total, payment_method, created_at",
+            from_where_sql="FROM orders WHERE user_id = %s",
+            order_by_sql="created_at DESC, id DESC",
+            params=(user_id,),
+            page=page,
+            page_size=page_size,
+            pagination=pagination,
+        )
 
     def get_order(self, order_id: int, user_id: int):
         with self.conn.cursor() as cur:
@@ -448,30 +434,19 @@ class OrderRepository:
 
     # Admin: orders of ALL customers, newest first. Optional status filter.
     def list_all_orders(self, status: OrderStatus | str | None = None, page: int | PaginationParams = 1, page_size: int = 20, *, pagination: PaginationParams | None = None) -> dict:
-        resolved = resolve_pagination(page, page_size, pagination)
+        # Admin ke liye sabhi orders (optional status filter ke saath) shared paginate_query se fetch karta hai.
         status_value = status.value if isinstance(status, OrderStatus) else status
-        with self.conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT o.id, o.status, o.total, o.payment_method, o.created_at,
-                       u.first_name || ' ' || u.last_name AS customer
-                FROM orders o
-                JOIN users u ON u.id = o.user_id
-                WHERE (%s::text IS NULL OR o.status = %s::text)
-                ORDER BY o.created_at DESC, o.id DESC
-                LIMIT %s OFFSET %s
-                """,
-                (status_value, status_value, resolved.page_size, resolved.offset),
-            )
-            items = cur.fetchall()
-
-            cur.execute(
-                "SELECT COUNT(*) AS total FROM orders WHERE (%s::text IS NULL OR status = %s::text)",
-                (status_value, status_value),
-            )
-            total = cur.fetchone()["total"]
-
-        return {"items": items, "page": resolved.page, "page_size": resolved.page_size, "total": total}
+        return paginate_query(
+            self.conn,
+            select_sql="SELECT o.id, o.status, o.total, o.payment_method, o.created_at, u.first_name || ' ' || u.last_name AS customer",
+            from_where_sql="FROM orders o JOIN users u ON u.id = o.user_id WHERE (%s::text IS NULL OR o.status = %s::text)",
+            order_by_sql="o.created_at DESC, o.id DESC",
+            params=(status_value, status_value),
+            page=page,
+            page_size=page_size,
+            pagination=pagination,
+            count_sql="SELECT COUNT(*) AS total FROM orders WHERE (%s::text IS NULL OR status = %s::text)",
+        )
 
     # ---------- Status change / cancel ----------
 

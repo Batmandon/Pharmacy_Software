@@ -3,6 +3,7 @@ from typing import Annotated
 from fastapi import Depends
 
 from shared.deps import DbConn, PaginationParams
+from shared.pagination import paginate_query, resolve_pagination
 from shared.pricing import selling_price
 # ============================================================================= #
 #                         Constants & Helpers                                   #
@@ -35,14 +36,6 @@ STOCK_ALERT_THRESHOLDS = {
     "Inhaler": 3, "Lotion": 3, "Other": 3,
 }
 
-def _resolve_pagination(page: int | PaginationParams = 1, page_size: int = 20, pagination: PaginationParams | None = None) -> PaginationParams:
-    # Support both FastAPI PaginationParams dependencies and direct (page, page_size) calls.
-    if pagination is not None:
-        return pagination
-    if isinstance(page, PaginationParams):
-        return page
-    return PaginationParams(page=max(1, page), page_size=max(1, min(100, page_size)))
-
 
 # ============================================================================= #
 #                         Query Builder (Lists & Search)                        #
@@ -50,10 +43,10 @@ def _resolve_pagination(page: int | PaginationParams = 1, page_size: int = 20, p
 class ProductQueryBuilder:
     def __init__(self, conn, page: int = 1, page_size: int = 20, pagination: PaginationParams | None = None):
         self.conn = conn
-        resolved = _resolve_pagination(page, page_size, pagination)
-        self.page = resolved.page
-        self.page_size = resolved.page_size
-        self.offset = resolved.offset
+        self.pagination = resolve_pagination(page, page_size, pagination)
+        self.page = self.pagination.page
+        self.page_size = self.pagination.page_size
+        self.offset = self.pagination.offset
         
         self._mode = "admin" # Default mode
         self._is_customer_query = False
@@ -159,36 +152,24 @@ class ProductQueryBuilder:
                 self._params.extend([pattern] * 4)
         return self
 
+    def _attach_customer_price(self, item: dict) -> None:
+        # Customer catalog rows par selling_price aur price compute karke attach karta hai.
+        item["selling_price"] = (selling_price(item["mrp"], item["discount_percent"]) if item["mrp"] is not None else None)
+        item["price"] = item["selling_price"]
+
     def execute(self):
-        where_clause = " AND ".join(self._where_conditions)
-        final_query = f"""
-            SELECT {self._select_cols}
-            {self._joins}
-            WHERE {where_clause}
-            ORDER BY p.name, p.id
-            LIMIT %s OFFSET %s
-        """
-        count_query = f"""
-            SELECT COUNT(*) AS total
-            {self._joins}
-            WHERE {where_clause}
-        """
-
-        with self.conn.cursor() as cur:
-            cur.execute(final_query, (*self._params, self.page_size, self.offset))
-            items = cur.fetchall()
-            cur.execute(count_query, tuple(self._params))
-            total = cur.fetchone()["total"]
-
-        if self._is_customer_query:
-            for item in items:
-                item["selling_price"] = (
-                    selling_price(item["mrp"], item["discount_percent"]) 
-                    if item["mrp"] is not None else None
-                )
-                item["price"] = item["selling_price"]
-
-        return {"items": items, "page": self.page, "page_size": self.page_size, "total": total}
+        # Product query ko shared paginate_query helper se run karke paginated dict return karta hai.
+        from_where_sql = f"{self._joins} WHERE {' AND '.join(self._where_conditions)}"
+        row_transform = self._attach_customer_price if self._is_customer_query else None
+        return paginate_query(
+            self.conn,
+            select_sql=f"SELECT {self._select_cols}",
+            from_where_sql=from_where_sql,
+            order_by_sql="p.name, p.id",
+            params=tuple(self._params),
+            pagination=self.pagination,
+            row_transform=row_transform,
+        )
 
 # ============================================================================= #
 #                         Product Read Repository                               #
@@ -315,38 +296,30 @@ class ReadProductOperation:
             return cur.fetchall()
 
     def list_expiry(self, *, expired: bool, within_days: int = 90, page: int = 1, page_size: int = 20, pagination: PaginationParams | None = None):
-        resolved = _resolve_pagination(page, page_size, pagination)
-        page = resolved.page
-        page_size = resolved.page_size
-        offset = resolved.offset
+        # Expiring ya expired batches ko shared paginate_query se fetch karke har row par expiry_status lagata hai.
         if expired:
             cond = "b.expiry_date < CURRENT_DATE"
             params = ()
             order = "b.expiry_date DESC, b.id"
         else:
-            cond = ("b.expiry_date >= CURRENT_DATE AND b.expiry_date <= CURRENT_DATE + %s::int")
+            cond = "b.expiry_date >= CURRENT_DATE AND b.expiry_date <= CURRENT_DATE + %s::int"
             params = (within_days,)
             order = "b.expiry_date ASC, b.id"
-        base = f"""
-            FROM batches b
-            JOIN products p ON p.id = b.product_id
-            WHERE {cond} AND b.quantity > 0 AND p.is_active = TRUE
-        """
-        with self.conn.cursor() as cur:
-            cur.execute(f"""
-                SELECT p.id AS product_id, p.name, b.id AS batch_id, b.batch_no,
-                       b.expiry_date, b.quantity,
-                       (b.expiry_date - CURRENT_DATE) AS days_left
-                {base}
-                ORDER BY {order}
-                LIMIT %s OFFSET %s
-            """, (*params, page_size, offset))
-            items = cur.fetchall()
-            for item in items:
-                item["status"] = expiry_status(item["days_left"])
-            cur.execute(f"SELECT COUNT(*) AS total {base}", params)
-            total = cur.fetchone()["total"]
-        return {"items": items, "page": page, "page_size": page_size, "total": total}
+
+        def attach_expiry_status(item: dict) -> None:
+            item["status"] = expiry_status(item["days_left"])
+
+        return paginate_query(
+            self.conn,
+            select_sql="SELECT p.id AS product_id, p.name, b.id AS batch_id, b.batch_no, b.expiry_date, b.quantity, (b.expiry_date - CURRENT_DATE) AS days_left",
+            from_where_sql=f"FROM batches b JOIN products p ON p.id = b.product_id WHERE {cond} AND b.quantity > 0 AND p.is_active = TRUE",
+            order_by_sql=order,
+            params=params,
+            page=page,
+            page_size=page_size,
+            pagination=pagination,
+            row_transform=attach_expiry_status,
+        )
 
     # ============================================================================= #
     #                       Medicine Catalog Auto-Suggestions                       #
