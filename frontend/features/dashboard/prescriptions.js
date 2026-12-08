@@ -95,7 +95,7 @@ function renderPrescriptionRow(prescription) {
   const actionCell = document.createElement("td");
   const reviewBtn = document.createElement("button");
   reviewBtn.type = "button";
-  reviewBtn.className = "btn btn-ghost btn-sm";
+  reviewBtn.className = "btn btn-info btn-sm";
   reviewBtn.textContent = "Review";
   reviewBtn.addEventListener("click", function handleOpenReview() {
     openReviewDialog(prescription);

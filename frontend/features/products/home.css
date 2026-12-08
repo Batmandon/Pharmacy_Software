@@ -70,7 +70,7 @@
 .hero-actions {
   display: flex;
   align-items: center;
-  gap: 0.85rem;
+  gap: 2rem;
   flex-wrap: wrap;
 }
 
