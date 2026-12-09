@@ -26,22 +26,27 @@ def is_gmail_configured() -> bool:
     ])
 
 
-def build_otp_email_raw(recipient_email: str, otp: str, expiry_seconds: int) -> str:
-    # Build a base64url-encoded RFC 2822 email containing the OTP and its expiry.
+def build_raw_email(recipient_email: str, subject: str, body: str) -> str:
+    # Kisi bhi plain-text email ko Gmail API ke liye base64url-encoded RFC 2822 string me convert karta hai.
     sender_email = config.GMAIL_SENDER_EMAIL or ""
     from_header = sender_email if "<" in sender_email else f"Shama Medical <{sender_email}>"
 
     email_message = EmailMessage()
     email_message["From"] = from_header
     email_message["To"] = recipient_email
-    email_message["Subject"] = "Your Shama Medical verification code"
-    email_message.set_content(
+    email_message["Subject"] = subject
+    email_message.set_content(body)
+    return base64.urlsafe_b64encode(email_message.as_bytes()).decode("ascii")
+
+
+def build_otp_email_raw(recipient_email: str, otp: str, expiry_seconds: int) -> str:
+    # OTP email ka subject aur body bana kar build_raw_email se encode karta hai.
+    body = (
         f"Your Shama Medical verification code is: {otp}\n\n"
         f"This code expires in {expiry_seconds} seconds.\n"
         "If you did not request this code, you can ignore this email."
     )
-
-    return base64.urlsafe_b64encode(email_message.as_bytes()).decode("ascii")
+    return build_raw_email(recipient_email, "Your Shama Medical verification code", body)
 
 
 def _post_json_or_form(url: str, payload: bytes, headers: dict[str, str], action_label: str, timeout_seconds: int = 10, parse_json: bool = False,) -> dict | None:
@@ -85,16 +90,16 @@ def fetch_gmail_access_token(timeout_seconds: int = 10) -> str:
     return access_token
 
 
-def send_otp_email(recipient_email: str, otp: str, expiry_seconds: int = 60, timeout_seconds: int = 10) -> None:
-    # Send an OTP verification email via Gmail API, or log in development if unconfigured.
+def send_email(recipient_email: str, subject: str, body: str, timeout_seconds: int = 10) -> None:
+    # Gmail API se koi bhi email bhejta hai; development me Gmail configured na ho toh console par log karta hai.
     if not is_gmail_configured():
         if config.ENVIRONMENT.strip().lower() == "development":
-            print(f"[DEV OTP] To={recipient_email} OTP={otp} (expires in {expiry_seconds}s)")
+            print(f"[DEV EMAIL] To={recipient_email} Subject={subject}\n{body}")
             return
         raise EmailDeliveryError("Gmail API credentials are not configured.")
 
     access_token = fetch_gmail_access_token(timeout_seconds=timeout_seconds)
-    raw_message = build_otp_email_raw(recipient_email, otp, expiry_seconds)
+    raw_message = build_raw_email(recipient_email, subject, body)
     json_payload = json.dumps({"raw": raw_message}).encode("utf-8")
 
     _post_json_or_form(
@@ -104,3 +109,13 @@ def send_otp_email(recipient_email: str, otp: str, expiry_seconds: int = 60, tim
         "Gmail send request",
         timeout_seconds=timeout_seconds,
     )
+
+
+def send_otp_email(recipient_email: str, otp: str, expiry_seconds: int = 60, timeout_seconds: int = 10) -> None:
+    # OTP verification email bhejne ke liye send_email helper ko call karta hai.
+    body = (
+        f"Your Shama Medical verification code is: {otp}\n\n"
+        f"This code expires in {expiry_seconds} seconds.\n"
+        "If you did not request this code, you can ignore this email."
+    )
+    send_email(recipient_email, "Your Shama Medical verification code", body, timeout_seconds=timeout_seconds)

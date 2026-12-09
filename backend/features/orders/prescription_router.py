@@ -3,7 +3,7 @@ from typing import Annotated
 from uuid import uuid4
 
 import psycopg
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
+from fastapi import APIRouter, BackgroundTasks, Depends, File, Form, HTTPException, Query, Response, UploadFile, status
 from pydantic import ValidationError
 
 from features.auth.auth_repo import require_admin
@@ -29,12 +29,19 @@ from features.orders.storage_service import (
 )
 from shared.deps import (
     AdminUser,
+    CurrentUser,
     CurrentUserId,
     PaginationDep,
     PositivePathId,
     VerifiedIdentity,
     get_verified_user_id,
     unwrap_result,
+)
+from shared.notifications import (
+    get_prescription_customer_email,
+    notify_prescription_confirmed,
+    notify_prescription_reviewed,
+    notify_prescription_uploaded,
 )
 
 router = APIRouter(prefix="/prescriptions", tags=["prescriptions"], dependencies=[Depends(get_verified_user_id)])
@@ -44,6 +51,8 @@ PrescriptionRepoDep = Annotated[PrescriptionRepository, Depends()]
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=PrescriptionUploadOut)
 async def upload_prescription(
+    background_tasks: BackgroundTasks,
+    user: CurrentUser,
     user_id: CurrentUserId,
     repo: PrescriptionRepoDep,
     patient_name: Annotated[str, Form(min_length=1, max_length=100)],
@@ -95,6 +104,7 @@ async def upload_prescription(
         delete_prescription_file(file_path)
         raise
 
+    background_tasks.add_task(notify_prescription_uploaded, user["sub"], prescription["id"], clean_patient_name)
     return {"message": "Prescription uploaded successfully", "prescription": prescription}
 
 
@@ -128,6 +138,8 @@ def get_prescription_file(prescription_id: PositivePathId, identity: VerifiedIde
 def confirm_prescription_order(
     prescription_id: PositivePathId,
     payload: ConfirmPrescriptionOrder,
+    background_tasks: BackgroundTasks,
+    user: CurrentUser,
     user_id: CurrentUserId,
     repo: PrescriptionRepoDep,
 ):
@@ -140,17 +152,24 @@ def confirm_prescription_order(
     except MissingBatchPrice as exc:
         raise HTTPException(status_code=409, detail=f"Batch price is not set for {exc.product_name}")
 
-    return unwrap_result(result)
+    unwrapped = unwrap_result(result)
+    background_tasks.add_task(notify_prescription_confirmed, user["sub"], prescription_id, unwrapped["order_id"], unwrapped["total"])
+    return unwrapped
 
 
 @router.patch("/{prescription_id}/review", response_model=AdminPrescriptionResponse)
 def review_prescription(
     prescription_id: PositivePathId,
     review: AdminPrescriptionReview,
+    background_tasks: BackgroundTasks,
     repo: PrescriptionRepoDep,
     admin: AdminUser,
 ):
-    return unwrap_result(repo.review_prescription(prescription_id, admin["sub"], review))
+    # Admin review save hone ke baad customer ko background me review result email bhejta hai.
+    result = unwrap_result(repo.review_prescription(prescription_id, admin["sub"], review))
+    customer_email = get_prescription_customer_email(repo.conn, prescription_id)
+    background_tasks.add_task(notify_prescription_reviewed, customer_email, prescription_id, result["status"], result.get("reject_reason"), result.get("pharmacist_note"))
+    return result
 
 
 @admin_router.get("/prescriptions", response_model=AdminPrescriptionListOut)
@@ -169,7 +188,8 @@ def admin_list_prescriptions(
 def admin_review_prescription(
     prescription_id: PositivePathId,
     review: AdminPrescriptionReview,
+    background_tasks: BackgroundTasks,
     repo: PrescriptionRepoDep,
     admin: AdminUser,
 ):
-    return review_prescription(prescription_id, review, repo, admin)
+    return review_prescription(prescription_id, review, background_tasks, repo, admin)

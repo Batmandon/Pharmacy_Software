@@ -17,6 +17,7 @@ from slowapi import _rate_limit_exceeded_handler
 from slowapi.errors import RateLimitExceeded
 from features.products.routes import products_feature_router
 from features.auth.auth_routes import router as auth_router
+from shared.alerts_router import router as alerts_router
 from shared.logger import get_logger
 from shared.rate_limiter import limiter, rate_limit_dependency
 from features.address.address_router import router as address_router
@@ -125,5 +126,10 @@ app.include_router(
 
 app.include_router(
     admin_prescription_router,
+    prefix="/api",
+)
+
+app.include_router(
+    alerts_router,
     prefix="/api",
 )

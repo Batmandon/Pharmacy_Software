@@ -1,6 +1,6 @@
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 
 from features.auth.auth_repo import require_admin
 from features.orders.order_model import (
@@ -28,7 +28,8 @@ from features.orders.order_repo import (
     PrescriptionRequired,
 )
 from features.products.repository_reads import ReadProductOperation
-from shared.deps import CurrentUserId, DbConn, PaginationDep, PositivePathId, get_verified_user_id, unwrap_result
+from shared.deps import CurrentUser, CurrentUserId, DbConn, PaginationDep, PositivePathId, get_verified_user_id, unwrap_result
+from shared.notifications import get_order_customer_email, notify_order_placed, notify_order_status_changed
 from shared.schemas import MessageResponse
 
 router = APIRouter(prefix="/orders", tags=["orders"], dependencies=[Depends(get_verified_user_id)])
@@ -60,15 +61,18 @@ def get_cart_items(user_id: CurrentUserId, repo: OrderRepoDep):
 
 
 @router.post("", status_code=status.HTTP_201_CREATED, response_model=PlaceOrderOut)
-def place_order(order: PlaceOrder, user_id: CurrentUserId, repo: OrderRepoDep):
+def place_order(order: PlaceOrder, background_tasks: BackgroundTasks, user: CurrentUser, user_id: CurrentUserId, repo: OrderRepoDep):
+    # Order place karne ke baad background me customer aur admin ko confirmation email bhejta hai.
     try:
-        return repo.place_order(
+        result = repo.place_order(
             user_id=user_id,
             address_id=order.address_id,
             payment_method=order.payment_method.value,
             delivery_preference=order.delivery_preference.value if order.delivery_preference else None,
             prescription_id=order.prescription_id,
         )
+        background_tasks.add_task(notify_order_placed, user["sub"], result["order_id"], result["total"], order.payment_method.value)
+        return result
     except AddressNotFound:
         raise HTTPException(status_code=404, detail="Address not found")
     except EmptyCart:
@@ -129,6 +133,9 @@ def admin_get_order(order_id: PositivePathId, repo: OrderRepoDep):
 
 
 @admin_router.patch("/orders/{order_id}/status", response_model=OrderStatusChangeOut)
-def update_order_status(body: UpdateOrderStatus, order_id: PositivePathId, repo: OrderRepoDep):
+def update_order_status(body: UpdateOrderStatus, order_id: PositivePathId, background_tasks: BackgroundTasks, repo: OrderRepoDep):
+    # Admin status update ke baad customer ko background me status email bhejta hai.
     result = unwrap_result(repo.update_order_status(order_id, body.status.value))
+    customer_email = get_order_customer_email(repo.conn, order_id)
+    background_tasks.add_task(notify_order_status_changed, customer_email, order_id, result["status"])
     return {"message": "Order status updated", "order_id": order_id, "status": result["status"]}
