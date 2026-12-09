@@ -8,6 +8,13 @@ dashboard backed by a FastAPI API and PostgreSQL database.
 
 - Added medicine catalog suggestions while admin is adding a medicine and its details.
 - Added QR/Barcode scanner (`@zxing/browser`) on the Add Product form (camera + image upload) to auto-fill medicine and batch details.
+- Added automated email reminders and notifications via Gmail API for both admins and customers:
+  - **Customers:** Receive email notifications for order confirmations, order status updates, and prescription review statuses.
+  - **Admins:** Receive instant email alerts for new customer orders, prescription uploads, and quote confirmations, plus a daily inventory digest (via GitHub Actions cron) for low-stock, expiring, and expired batches.
+- Added a shared footer Policy Modal (Privacy Policy, Terms of Service, Return & Refund Policy, Shipping Information) and direct WhatsApp contact links across all storefront pages.
+- Added the Shama Medical brand logo to the shared navbar and page favicons.
+- Improved mobile responsiveness on the Admin Dashboard (Add Product & Prescription Review dialogs) and Upload Prescription page, and preserved the sticky desktop admin sidebar.
+- Consolidated backend list pagination into a shared `paginate_query` helper and prevented medicine items from being attached/sent on rejected prescriptions.
 
 ## Features
 - Authentication
