@@ -26,7 +26,7 @@ def send_daily_inventory_digest(conn: DbConn, x_cron_secret: Annotated[str | Non
     # Output flow: secret verify -> DB se 3 alert lists fetch -> digest email send -> counts summary return.
     _verify_cron_secret(x_cron_secret)
     reads = ReadProductOperation(conn)
-    low_stock = reads.list_low_stock()
+    low_stock = reads.list_stock_alerts()
     expiring = reads.list_expiry(expired=False, within_days=30, page=1, page_size=50)["items"]
     expired = reads.list_expiry(expired=True, page=1, page_size=50)["items"]
 
